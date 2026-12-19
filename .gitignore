@@ -1,0 +1,9 @@
+# Solo se sube el código. Fuera quedan la música, los vídeos, las listas y la app compilada.
+/*
+!/.gitignore
+!/README.md
+!/engine/
+/engine/build/
+.DS_Store
+DerivedData/
+xcuserdata/

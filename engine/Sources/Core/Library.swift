@@ -1,0 +1,365 @@
+import AVFoundation
+import Foundation
+
+/// La biblioteca: mira la carpeta del usuario y enseña lo que hay. No hay base de datos aparte:
+/// si metes o quitas archivos desde el Finder, la lista cambia sola.
+@MainActor
+final class Library: ObservableObject {
+    nonisolated static let musicFolder = "Música"
+    nonisolated static let videoFolder = "Vídeo"
+    private static let rootKey = "carpetaBiblioteca"
+
+    @Published private(set) var root: URL?
+    @Published private(set) var tracks: [Track] = []
+    @Published private(set) var folderMissing = false
+    @Published private(set) var scanning = false
+    @Published private(set) var playlists: [Playlist] = []
+    /// Datos de los archivos que no los pueden llevar dentro (mp3, wav, flac…).
+    private var overrides: [String: Override] = [:]
+    /// Cuándo entró cada archivo en la biblioteca. Se apunta la primera vez que se ve y ya no cambia aunque se edite.
+    private var dates: [String: Date] = [:]
+
+    @Published var saveError: String?
+
+    private let defaults: UserDefaults?
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var scanTask: Task<Void, Never>?
+    private var cache: [String: (stamp: Date, size: Int, track: Track)] = [:]
+
+    /// `fixedRoot` sirve para las pruebas: usa esa carpeta y no toca los ajustes del usuario.
+    init(fixedRoot: URL? = nil) {
+        if let fixedRoot {
+            defaults = nil
+            try? open(fixedRoot)
+        } else {
+            defaults = .standard
+            if let path = UserDefaults.standard.string(forKey: Self.rootKey) {
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                // Si la carpeta no está (disco sin conectar, movida…) se avisa; no se crea otra vacía en su sitio.
+                if Self.isFolder(url) { try? open(url) } else { root = url; folderMissing = true }
+            }
+        }
+    }
+
+    var music: [Track] { tracks.filter { $0.kind == .music } }
+    var videos: [Track] { tracks.filter { $0.kind == .video } }
+    var ready: Bool { root != nil && !folderMissing }
+
+    /// Usa esta carpeta como biblioteca y crea dentro «Música» y «Vídeo» si faltan.
+    func open(_ folder: URL) throws {
+        for name in [Self.musicFolder, Self.videoFolder] {
+            try FileManager.default.createDirectory(
+                at: folder.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: true)
+        }
+        if folder != root { tracks = []; cache = [:]; load(from: folder) }
+        root = folder
+        folderMissing = false
+        defaults?.set(folder.path, forKey: Self.rootKey)
+        rescan()
+    }
+
+    func retry() {
+        if let root, Self.isFolder(root) { try? open(root) }
+    }
+
+    func folder(for kind: Track.Kind) -> URL? {
+        root?.appendingPathComponent(kind == .music ? Self.musicFolder : Self.videoFolder, isDirectory: true)
+    }
+
+    func moveToTrash(_ track: Track) throws {
+        try FileManager.default.trashItem(at: track.url, resultingItemURL: nil)
+        tracks.removeAll { $0.id == track.id }
+        dates[track.id] = nil
+        rescan()
+    }
+
+    // MARK: Editar
+
+    /// Cambia los datos de un archivo y, si se pide, también su nombre. Devuelve cómo ha quedado.
+    @discardableResult
+    func edit(_ track: Track, tags: TagEditor.Tags, art: TagEditor.Art = .keep, rename: Bool = true) async throws -> Track {
+        let fm = FileManager.default
+        let folder = track.url.deletingLastPathComponent()
+        let before = try fm.attributesOfItem(atPath: track.url.path)
+        var fresh: URL?
+        if track.writable {
+            let temp = folder.appendingPathComponent(".alvidiplay-\(UUID().uuidString)")
+            do { try await TagEditor.rewrite(track.url, tags: tags, art: art, to: temp) }
+            catch { try? fm.removeItem(at: temp); throw error }
+            fresh = temp
+        }
+        // El viejo se aparta, no se borra, hasta que el nuevo está en su sitio.
+        let aside = folder.appendingPathComponent(".alvidiplay-antes-\(UUID().uuidString)")
+        var final = track.url
+        do {
+            try fm.moveItem(at: track.url, to: aside)
+            let old = track.url.deletingPathExtension().lastPathComponent
+            if rename {
+                final = MediaFinisher.freeURL(folder: folder, name: TagEditor.fileName(tags, old: old), ext: track.url.pathExtension)
+            }
+            try fm.moveItem(at: fresh ?? aside, to: final)
+        } catch {
+            if !fm.fileExists(atPath: track.url.path) { try? fm.moveItem(at: aside, to: track.url) }
+            if let fresh { try? fm.removeItem(at: fresh) }
+            throw error
+        }
+        if fresh != nil { try? fm.removeItem(at: aside) }
+        if let created = before[.creationDate] { try? fm.setAttributes([.creationDate: created], ofItemAtPath: final.path) }
+
+        let id = track.id.split(separator: "/").dropLast().joined(separator: "/") + "/" + final.lastPathComponent
+        moved(track.id, to: id)
+        dates[id] = track.added
+        overrides[id] = nil
+        if !track.writable { overrides[id] = Override(title: tags.title, artist: tags.artist, album: tags.album) }
+        save()
+
+        var changed = Track(id: id, url: final, kind: track.kind, title: tags.title, artist: tags.artist, album: tags.album,
+                            duration: track.duration, added: track.added, modified: Date())
+        if let i = tracks.firstIndex(where: { $0.id == track.id }) {
+            changed.added = tracks[i].added
+            tracks[i] = changed
+        }
+        rescan()
+        return changed
+    }
+
+    /// El archivo tiene otro nombre: todo lo apuntado sobre él le sigue.
+    private func moved(_ old: String, to new: String) {
+        guard old != new else { return }
+        dates[new] = dates.removeValue(forKey: old)
+        overrides[new] = overrides.removeValue(forKey: old)
+        for i in playlists.indices { playlists[i].items = playlists[i].items.map { $0 == old ? new : $0 } }
+    }
+
+    /// Si el usuario ha dicho que sí, junto a sus datos hay un archivo «nombres-al-abrir»: se hace una vez y se quita.
+    /// Solo cambia los que se llaman exactamente como los ponía AlvidiPlay; los demás nombres son del usuario.
+    private func renameOld(_ tracks: [Track]) -> Bool {
+        guard let asked = dataFile("nombres-al-abrir"), FileManager.default.fileExists(atPath: asked.path) else { return false }
+        var any = false
+        for track in tracks where !track.artist.isEmpty {
+            let old = track.url.deletingPathExtension().lastPathComponent
+            let new = TagEditor.fileName(track.tags, old: old)
+            guard new != old, old == TagEditor.oldFileName(track.tags, old: old) || old == TagEditor.fileName(.init(title: track.title, artist: "", album: ""), old: old) else { continue }
+            let target = MediaFinisher.freeURL(folder: track.url.deletingLastPathComponent(), name: new, ext: track.url.pathExtension)
+            guard (try? FileManager.default.moveItem(at: track.url, to: target)) != nil else { continue }
+            moved(track.id, to: track.id.split(separator: "/").dropLast().joined(separator: "/") + "/" + target.lastPathComponent)
+            any = true
+        }
+        if any { save() }
+        try? FileManager.default.removeItem(at: asked)
+        return any
+    }
+
+    // MARK: Listas
+
+    struct Playlist: Codable, Identifiable, Equatable { var id = UUID(); var name: String; var items: [String] = [] }
+    private struct Override: Codable { var title: String, artist: String, album: String }
+    private struct Saved: Codable { var playlists: [Playlist], overrides: [String: Override], dates: [String: Date]? }
+
+    func tracks(in playlist: Playlist) -> [Track] {
+        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return playlist.items.compactMap { byID[$0] }
+    }
+
+    @discardableResult
+    func addPlaylist(_ name: String, items: [String] = []) -> UUID {
+        let list = Playlist(name: name, items: items)
+        playlists.append(list)
+        save()
+        return list.id
+    }
+
+    func update(_ id: UUID, _ change: (inout Playlist) -> Void) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        change(&playlists[i])
+        save()
+    }
+
+    /// Nunca mete dos veces la misma. Devuelve las que ya estaban.
+    @discardableResult
+    func add(_ ids: [String], to playlist: UUID) -> [String] {
+        let there = Set(playlists.first { $0.id == playlist }?.items ?? [])
+        let new = ids.filter { !there.contains($0) }
+        if !new.isEmpty { update(playlist) { $0.items += new } }
+        return ids.filter(there.contains)
+    }
+
+    /// Sube o baja una lista hasta ese puesto. El orden se guarda.
+    func movePlaylist(_ id: UUID, to place: Int) {
+        guard let from = playlists.firstIndex(where: { $0.id == id }) else { return }
+        let to = min(max(place, 0), playlists.count - 1)
+        guard to != from else { return }
+        playlists.insert(playlists.remove(at: from), at: to)
+        save()
+    }
+
+    func removePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; save() }
+
+    /// Aquí van las listas y el historial: una carpeta oculta junto a la música, para que viajen con ella.
+    func dataFile(_ name: String, in folder: URL? = nil) -> URL? {
+        (folder ?? root)?.appendingPathComponent(".alvidiplay", isDirectory: true).appendingPathComponent(name)
+    }
+
+    static func write(_ value: some Encodable, to file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(value).write(to: file, options: .atomic)
+    }
+
+    private func load(from folder: URL) {
+        playlists = []; overrides = [:]; dates = [:]
+        guard let file = dataFile("biblioteca.json", in: folder), let data = try? Data(contentsOf: file) else { return }
+        if let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+            playlists = saved.playlists
+            overrides = saved.overrides
+            dates = saved.dates ?? [:]
+        } else {
+            // Si no se entiende, se aparta en vez de pisarlo: podría recuperarse a mano.
+            try? FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent()
+                .appendingPathComponent("biblioteca-ilegible-\(Int(Date().timeIntervalSince1970)).json"))
+        }
+    }
+
+    private func save() {
+        guard let file = dataFile("biblioteca.json") else { return }
+        do { try Self.write(Saved(playlists: playlists, overrides: overrides, dates: dates), to: file) }
+        catch { saveError = error.localizedDescription }
+    }
+
+    private func applied(_ track: Track) -> Track {
+        var t = track
+        if let date = dates[track.id] { t.added = date }
+        guard let o = overrides[track.id] else { return t }
+        t.title = o.title; t.artist = o.artist; t.album = o.album
+        return t
+    }
+
+    // MARK: Leer la carpeta
+
+    func rescan(after delay: Double = 0.3) {
+        guard let root else { return }
+        scanTask?.cancel()
+        scanTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            if Task.isCancelled { return }
+            await self?.scan(root)
+        }
+    }
+
+    private func scan(_ root: URL) async {
+        guard Self.isFolder(root) else { folderMissing = true; tracks = []; stopWatching(); return }
+        scanning = true
+        defer { scanning = false }
+        let listing = await Task.detached { Self.list(root) }.value
+        if Task.isCancelled { return }
+        watch(listing.folders)
+
+        let known = dates
+        let present = Set(listing.files.map(\.id))
+        dates = dates.filter { present.contains($0.key) }
+        for file in listing.files where dates[file.id] == nil { dates[file.id] = file.arrived }
+        if dates != known { save() }
+
+        var found: [Track] = []
+        var stillCopying = false
+        for file in listing.files {
+            if let hit = cache[file.id], hit.stamp == file.modified, hit.size == file.size {
+                found.append(applied(hit.track))
+                continue
+            }
+            let track = await Self.read(file)
+            if Task.isCancelled { return }
+            if let track {
+                cache[file.id] = (file.modified, file.size, track)
+                found.append(applied(track))
+            } else if Date().timeIntervalSince(file.modified) < 30 {
+                stillCopying = true
+            }
+        }
+        // Solo al abrir, cuando todavía no suena nada ni hay cola.
+        if tracks.isEmpty, !stillCopying, renameOld(found) { rescan(after: 0); return }
+        tracks = found.sorted { $0.added > $1.added }
+        // Un archivo que todavía se está copiando no se puede leer aún: se vuelve a mirar en un momento.
+        if stillCopying { rescan(after: 3) }
+    }
+
+    private struct File: Sendable {
+        let id: String, url: URL, kind: Track.Kind, modified: Date, arrived: Date, size: Int
+    }
+
+    nonisolated private static func list(_ root: URL) -> (files: [File], folders: [URL]) {
+        var files: [File] = []
+        var folders = [root]
+        for name in [musicFolder, videoFolder] {
+            let base = root.appendingPathComponent(name, isDirectory: true)
+            folders.append(base)
+            guard let walker = FileManager.default.enumerator(atPath: base.path) else { continue }
+            while let relative = walker.nextObject() as? String {
+                let url = base.appendingPathComponent(relative)
+                let type = walker.fileAttributes?[.type] as? FileAttributeType
+                if url.lastPathComponent.hasPrefix(".") {
+                    if type == .typeDirectory { walker.skipDescendants() }
+                    continue
+                }
+                if type == .typeDirectory { folders.append(url); continue }
+                guard type == .typeRegular, let kind = Track.kind(forExtension: url.pathExtension) else { continue }
+                let a = walker.fileAttributes ?? [:]
+                let modified = a[.modificationDate] as? Date ?? .distantPast
+                files.append(File(id: name + "/" + relative, url: url, kind: kind, modified: modified,
+                                  // La fecha de creación no vale: una canción copiada a mano trae la de hace años.
+                                  arrived: (try? url.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate
+                                      ?? a[.creationDate] as? Date ?? modified,
+                                  size: (a[.size] as? NSNumber)?.intValue ?? 0))
+            }
+        }
+        return (files, folders)
+    }
+
+    nonisolated private static func read(_ file: File) async -> Track? {
+        let asset = AVURLAsset(url: file.url)
+        guard let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds > 0 else { return nil }
+        let common = (try? await asset.load(.commonMetadata)) ?? []
+        let all = (try? await asset.load(.metadata)) ?? []
+        func text(_ id: AVMetadataIdentifier) async -> String? {
+            guard let item = AVMetadataItem.metadataItems(from: common + all, filteredByIdentifier: id).first,
+                  let value = try? await item.load(.stringValue) else { return nil }
+            let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : clean
+        }
+        // En los .mp4 el autor va en una etiqueta («perf») que macOS no reconoce como autor.
+        var artist = await text(.commonIdentifierArtist)
+        if artist == nil { artist = await text(AVMetadataIdentifier("uiso/perf")) }
+        return Track(id: file.id, url: file.url, kind: file.kind,
+                     title: await text(.commonIdentifierTitle) ?? file.url.deletingPathExtension().lastPathComponent,
+                     artist: artist ?? "",
+                     album: await text(.commonIdentifierAlbumName) ?? "",
+                     duration: duration.seconds, added: file.arrived, modified: file.modified)
+    }
+
+    // MARK: Vigilar la carpeta
+
+    private func watch(_ folders: [URL]) {
+        stopWatching()
+        for folder in folders {
+            let fd = Darwin.open(folder.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+            source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.rescan() } }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            watchers.append(source)
+        }
+    }
+
+    private func stopWatching() {
+        watchers.forEach { $0.cancel() }
+        watchers = []
+    }
+
+    nonisolated static func isFolder(_ url: URL) -> Bool {
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &dir) && dir.boolValue
+    }
+}

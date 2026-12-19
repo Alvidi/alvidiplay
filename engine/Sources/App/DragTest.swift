@@ -1,0 +1,306 @@
+import AppKit
+import SwiftUI
+
+/// «AlvidiPlay arrastre --carpeta COPIA»: coge canciones de la lista y las suelta en la barra lateral sin usar el ratón.
+/// Trabaja sobre la ventana de verdad, colocada fuera de la pantalla. Hay que darle una copia, nunca la biblioteca del usuario.
+@MainActor
+enum DragTest {
+    private final class Drag: NSObject, NSDraggingInfo {
+        let board: NSPasteboard, window: NSWindow
+        var point: NSPoint
+        init(_ b: NSPasteboard, _ w: NSWindow, _ p: NSPoint) { board = b; window = w; point = p }
+        var draggingDestinationWindow: NSWindow? { window }
+        var draggingSourceOperationMask: NSDragOperation { [.copy, .move, .generic] }
+        var draggingLocation: NSPoint { point }
+        var draggedImageLocation: NSPoint { point }
+        var draggedImage: NSImage? { nil }
+        var draggingPasteboard: NSPasteboard { board }
+        var draggingSource: Any? { nil }
+        var draggingSequenceNumber: Int { 7 }
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+        var draggingFormation: NSDraggingFormation = .default
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 1
+        func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                    searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+            var stop = ObjCBool(false)
+            let found = board.readObjects(forClasses: classes, options: searchOptions) ?? []
+            for (i, object) in found.enumerated() where !stop.boolValue {
+                let item = (object as? NSPasteboardWriting).map(NSDraggingItem.init(pasteboardWriter:)) ?? NSDraggingItem(pasteboardWriter: "x" as NSString)
+                item.draggingFrame = NSRect(x: point.x, y: point.y, width: 40, height: 40)
+                block(item, i, &stop)
+            }
+        }
+        var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+        func resetSpringLoading() {}
+    }
+
+    private static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+    private static func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+
+    static func run() async -> Bool {
+        let model = AppModel()
+        guard CommandLine.arguments.contains("--carpeta") else { print("Falta --carpeta"); return false }
+        let root = RootView().environmentObject(model).environmentObject(model.library).environmentObject(model.player)
+            .environmentObject(model.tool).environmentObject(model.downloader).environmentObject(model.loudness)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 1120, height: 740), styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        var stole = false
+        var front = NSWorkspace.shared.frontmostApplication
+        let mine = ProcessInfo.processInfo.processIdentifier
+        let follow = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != mine { front = app }
+            }
+        }
+        defer { NSWorkspace.shared.notificationCenter.removeObserver(follow) }
+        let watch = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            // Si macOS la pone delante igualmente, se devuelve el sitio al momento a quien lo tenía.
+            MainActor.assumeIsolated { stole = true; NSApp.deactivate(); front?.activate() }
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        await pause(3)
+        for p in model.library.playlists { model.library.removePlaylist(p.id) }
+        let list = model.library.addPlaylist("Prueba")
+        await pause(1)
+
+        /// Pulsa en una fila, mueve el ratón y devuelve lo que se habría arrastrado. `x` es el sitio por el que se coge.
+        func items(_ rows: [Int], x: CGFloat = 600, move: CGFloat = 4) async -> NSPasteboard? {
+            guard let table = all(host).compactMap({ $0 as? NSTableView }).first else { print("no hay tabla"); return nil }
+            table.selectRowIndexes(rows.count > 1 ? IndexSet(rows) : [], byExtendingSelection: false)
+            await pause(0.3)
+            let middle = table.convert(NSPoint(x: 0, y: table.rect(ofRow: rows[0]).midY), to: nil).y
+            func mouse(_ type: NSEvent.EventType, _ dx: CGFloat) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: NSPoint(x: x + dx, y: middle), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            var caught: [NSPasteboardItem] = []
+            DragController.shared.rehearsal = { caught = $0 }
+            if move > 0 { NSApp.postEvent(mouse(.leftMouseDragged, move), atStart: false) }
+            NSApp.postEvent(mouse(.leftMouseUp, move), atStart: false)
+            NSApp.sendEvent(mouse(.leftMouseDown, 0))
+            await pause(0.3)
+            guard !caught.isEmpty else { return nil }
+            let board = NSPasteboard(name: .drag)
+            board.clearContents()
+            board.writeObjects(caught)
+            return board
+        }
+        func drop(_ board: NSPasteboard, fromTop y: CGFloat, x: CGFloat = 100) async {
+            let drag = Drag(board, window, NSPoint(x: x, y: 740 - y))
+            let targets = all(host).filter { !$0.registeredDraggedTypes.isEmpty && $0.bounds.contains($0.convert(drag.point, from: nil)) }
+            for view in targets.reversed() {
+                let op = view.draggingEntered(drag)
+                _ = view.draggingUpdated(drag)
+                await pause(0.1)
+                let ready = view.prepareForDragOperation(drag), done = ready && view.performDragOperation(drag)
+                if done { view.concludeDragOperation(drag); break }
+                view.draggingExited(drag)
+            }
+            await pause(1)
+        }
+        func inList() -> [String] { model.library.playlists.first { $0.id == list }.map { model.library.tracks(in: $0).map(\.title) } ?? [] }
+
+        var ok = true
+        func check(_ good: Bool, _ what: String) { print((good ? "bien   " : "FALLA  ") + what); ok = ok && good }
+        let titles = model.library.music.map(\.title)
+        guard titles.count > 4 else { print("hacen falta canciones"); return false }
+        if let b = await items([2]) { await drop(b, fromTop: 299) }
+        check(inList() == [titles[2]], "una canción arrastrada entra en la lista: \(inList())")
+        for x in [235.0, 262, 420, 700, 1010, 1085] { // altavoz, carátula, texto, vacío, fecha y duración
+            check(await items([1], x: x) != nil, "se coge la fila por x = \(Int(x))")
+        }
+        check(await items([1], move: 0) == nil && model.player.current == nil, "un clic sin mover no arrastra ni reproduce")
+        if let b = await items([0, 3]) { await drop(b, fromTop: 299) }
+        check(inList() == [titles[2], titles[0], titles[3]], "varias a la vez, en orden: \(inList())")
+        if let b = await items([0]) { await drop(b, fromTop: 299) }
+        check(inList().count == 3 && model.alert?.contains("ya está en la lista") == true, "soltar una repetida no la duplica y avisa: \(model.alert ?? "")")
+        if CommandLine.arguments.contains("--fotos") { await pause(1) }
+        model.alert = nil
+        await pause(0.5)
+        // Doble clic en el nombre de la lista, en la barra lateral.
+        func twice() async {
+            for n in 1...2 {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: 740 - 299), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1)!)
+                }
+            }
+            await pause(0.6)
+        }
+        func listName() -> String { model.library.playlists.first { $0.id == list }?.name ?? "" }
+        let oldName = listName()
+        await twice()
+        if let editor = window.firstResponder as? NSTextView, editor.string == oldName {
+            editor.selectAll(nil)
+            editor.insertText("Mis juegos", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await pause(0.3)
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            await pause(0.5)
+            check(listName() == "Mis juegos", "doble clic en la lista e Intro cambia el nombre: \(listName())")
+        } else { check(false, "doble clic en la lista no deja escribir: \(String(describing: window.firstResponder))") }
+        await twice()
+        if let editor = window.firstResponder as? NSTextView {
+            editor.insertText("otra cosa", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await pause(0.3)
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            await pause(0.5)
+        }
+        check(listName() == "Mis juegos" && !(window.firstResponder is NSTextView), "Esc lo deja como estaba")
+        // Dentro de la lista: la última pasa a ser la primera.
+        model.screen = .playlist(list)
+        await pause(1)
+        if let table = all(host).compactMap({ $0 as? NSTableView }).first, let b = await items([2]) {
+            let top = table.convert(NSPoint(x: 300, y: table.rect(ofRow: 0).minY + 1), to: nil)
+            await drop(b, fromTop: 740 - top.y, x: top.x)
+        }
+        check(inList() == [titles[3], titles[2], titles[0]], "dentro de la lista, arrastrar cambia el orden: \(inList())")
+        model.screen = .music
+        // Los clics de siempre: uno selecciona y dos reproducen.
+        await pause(1)
+        model.player.volume = 0
+        if let table = all(host).compactMap({ $0 as? NSTableView }).first {
+            table.selectRowIndexes([], byExtendingSelection: false)
+            let spot = table.convert(NSPoint(x: 400, y: table.rect(ofRow: 2).midY), to: nil)
+            func click(_ n: Int) {
+                func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1)!
+                }
+                NSApp.postEvent(mouse(.leftMouseUp), atStart: false)
+                NSApp.sendEvent(mouse(.leftMouseDown))
+            }
+            click(1); await pause(0.5)
+            check(table.selectedRowIndexes == [2] && model.player.current == nil, "un clic selecciona: \(Array(table.selectedRowIndexes))")
+            click(1); click(2); await pause(0.5)
+            check(model.player.current?.id == model.library.music.sorted { $0.added > $1.added }[2].id, "doble clic reproduce: \(model.player.current?.title ?? "nada")")
+            model.player.stop()
+        }
+        // Escribe un nombre tecla a tecla y pulsa Intro, como una persona.
+        model.sheet = .newPlaylist([])
+        await pause(1.5)
+        if let sheet = window.attachedSheet {
+            for letter in "videogames" + "\r" {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    let code: UInt16 = letter == "\r" ? 36 : 0
+                    if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+                                                context: nil, characters: String(letter), charactersIgnoringModifiers: String(letter), isARepeat: false, keyCode: code) {
+                        if letter != "\r" || type == .keyUp || !sheet.performKeyEquivalent(with: e) { sheet.sendEvent(e) }
+                    }
+                }
+                await pause(0.08)
+            }
+            await pause(1)
+            check(model.library.playlists.last?.name == "videogames", "el nombre escrito se guarda entero: \(model.library.playlists.last?.name ?? "")")
+        } else { check(false, "no se abre la hoja del nombre") }
+        model.sheet = nil
+        // Subir y bajar listas: de la primera a la última y vuelta, moviendo el ratón poco a poco.
+        func names() -> [String] { model.library.playlists.map(\.name) }
+        model.library.addPlaylist("Tercera")
+        await pause(0.6)
+        let before = names()
+        func carry(_ y: CGFloat, by total: CGFloat) async {
+            func mouse(_ type: NSEvent.EventType, _ y: CGFloat) {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: 740 - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            }
+            mouse(.leftMouseDown, y)
+            for i in 1...12 { mouse(.leftMouseDragged, y + total * CGFloat(i) / 12); await pause(0.02) }
+            mouse(.leftMouseUp, y + total)
+            await pause(0.6)
+        }
+        let here = model.screen
+        await carry(299, by: 76)
+        check(names() == [before[1], before[2], before[0]], "bajar una lista dos puestos: \(names())")
+        await carry(299 + 72, by: -300)
+        check(names() == before, "subirla hasta arriba: \(names())")
+        check(model.screen == here, "arrastrar una lista no la abre")
+        check(Library(fixedRoot: model.library.root!).playlists.map(\.name) == before, "el orden de las listas se guarda")
+        if let extra = model.library.playlists.last { model.library.removePlaylist(extra.id) }
+        await pause(0.4)
+        // ⌘F: el cursor tiene que quedar en el buscador de la lista.
+        model.screen = .playlist(list)
+        await pause(1)
+        window.makeFirstResponder(nil)
+        model.findPressed += 1
+        await pause(0.5)
+        if let editor = window.firstResponder as? NSTextView {
+            editor.insertText("zzooo", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await pause(0.5)
+            check(model.search.isEmpty && editor.string == "zzooo", "⌘F escribe en el buscador de la lista, no en el general")
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            await pause(0.5)
+            check((window.firstResponder as? NSTextView)?.string ?? "" == "", "Esc lo limpia")
+            (window.firstResponder as? NSTextView)?.insertText("zoo", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await pause(0.3)
+        } else { check(false, "⌘F no lleva al buscador") }
+        check(!NSApp.isActive, "la prueba no se queda en primer plano" + (stole ? " (lo ha devuelto)" : ""))
+        if let i = CommandLine.arguments.firstIndex(of: "--fotos"), i + 1 < CommandLine.arguments.count {
+            await photos(model, window, host, list, URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+        }
+        window.close()
+        return ok
+    }
+
+    /// Retrata las pantallas principales para poder revisarlas sin mirar el monitor.
+    private static func photos(_ model: AppModel, _ window: NSWindow, _ host: NSView, _ list: UUID, _ folder: URL) async {
+        func shoot(_ name: String, _ view: NSView? = nil) async {
+            await pause(1.2)
+            let view = view ?? host
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        let keep = UserDefaults.standard.string(forKey: "ordenBiblioteca")
+        model.player.volume = 0
+        if let song = model.library.music.first(where: { $0.duration > 20 }) { model.play(song, in: model.library.music) }
+        model.player.seek(to: 100)
+        model.screen = .music; await shoot("1-musica")
+        for n in 1...3 { await pause(0.4); await shoot("1-onda-\(n)") }
+        do {
+            func cpu() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
+            let a = cpu(); await pause(5); let b = cpu()
+            model.player.pause(); await pause(1)
+            let c = cpu(); await pause(5); let d = cpu()
+            model.player.resume()
+            print(String(format: "procesador: %.1f %% sonando, %.1f %% en pausa", (b - a) * 20, (d - c) * 20))
+        }
+        model.nowPlayingOpen = true; await shoot("12-lo-que-suena"); model.nowPlayingOpen = false
+        UserDefaults.standard.set(SortOrder(column: .title, up: true).rawValue, forKey: "ordenBiblioteca"); await shoot("2-por-nombre")
+        UserDefaults.standard.set(keep, forKey: "ordenBiblioteca")
+        model.screen = .playlist(list); await pause(0.5)
+        model.findPressed += 1; await pause(0.4)
+        (window.firstResponder as? NSTextView)?.insertText("zoo", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await shoot("3b-no-esta-en-la-lista")
+        model.search = "zoo"; await shoot("3-buscar"); model.search = ""
+        model.screen = .playlist(list); await shoot("4-lista")
+        model.screen = .options; await shoot("4c-opciones")
+        model.screen = .music; await pause(0.5)
+        window.setContentSize(NSSize(width: 860, height: 560)); await pause(0.8); await shoot("4d-ventana-pequena")
+        window.setContentSize(NSSize(width: 1120, height: 740))
+        model.screen = .videos; await shoot("5-videos")
+        model.screen = .download
+        model.downloader.add("https://youtu.be/cancion0001", mode: .audio)
+        for i in 1...5 { await pause(1.8); await shoot("6-descarga-\(i)") }
+        await pause(8)
+        model.downloader.add("https://youtu.be/freno000000", mode: .videoAudio)
+        await pause(8); await shoot("7-freno")
+        if let video = model.library.videos.first {
+            model.player.volume = 0
+            model.play(video, in: model.library.videos)
+            await shoot("8-video")
+            model.fullScreen = true; await shoot("9-cine")
+            await pause(3); await shoot("10-cine-sin-controles")
+            model.fullScreen = false; model.nowPlayingOpen = false
+            let sheet = NSHostingView(rootView: EditSheet(track: video).environmentObject(model).environmentObject(model.library).environmentObject(model.player))
+            sheet.frame.size = sheet.fittingSize
+            window.contentView?.addSubview(sheet)
+            await shoot("11-editar", sheet)
+        }
+        model.player.stop()
+    }
+}

@@ -1,0 +1,43 @@
+<p align="center"><img src="engine/Resources/Logo.png" width="128" alt="AlvidiPlay"></p>
+
+# AlvidiPlay
+
+Reproductor de música y vídeo **nativo para Mac** y **en local**. Descarga desde enlaces de YouTube y reproduce lo que hay en tu carpeta.
+
+> En desarrollo: versión 0.1, primer prototipo.
+
+## Cómo se usa
+
+1. Abre `AlvidiPlay.app`. La primera vez pregunta dónde quieres tu carpeta; dentro crea `Música` y `Vídeo`.
+2. En **Descargar**, instala el descargador (yt-dlp) con su botón. Solo hace falta una vez.
+3. Pega enlaces y elige: solo sonido (lo normal), vídeo + sonido o vídeo sin sonido.
+
+También puedes meter tus archivos en esas carpetas desde el Finder: aparecen solos.
+
+- **Reproducir**: un clic selecciona y doble clic reproduce. Botón derecho para editar, reproducir a continuación o añadir a una lista.
+- **Listas**: arrastra canciones o vídeos hasta el nombre de la lista. Con el + creas una nueva. Arrastra una lista arriba o abajo para cambiarla de sitio. Tecla de borrar: quita de la lista, no borra el archivo. Doble clic en la lista, o el lápiz, cambia el nombre.
+- **Editar**: canción, grupo, álbum y carátula. El archivo pasa a llamarse «Grupo - Canción».
+- **Buscar**: a la izquierda busca en todo; arriba, solo en la pantalla o lista que estés viendo (⌘F). Vale cualquier trozo de canción, grupo, álbum o archivo, sin importar acentos ni signos («acdc» encuentra AC/DC). Si te equivocas en una letra, también lo encuentra. Esc limpia el buscador.
+- **Igualar volumen** (en Opciones): todas suenan igual de fuertes, sin tocar los archivos.
+- **Ordenar**: pulsa Nombre, Fecha o Duración; otra vez para darle la vuelta. En las listas, un tercer clic recupera el que pusiste a mano.
+
+## Distribución
+
+- `AlvidiPlay.app`: la aplicación.
+- `engine/Sources/Core`: el motor (biblioteca, reproductor, descargas). Sin pantallas, pensado para compartirlo con la futura app de iPhone.
+- `engine/Sources/App`: las pantallas del Mac.
+- `engine/build.sh`: compila, pasa las pruebas y cambia `AlvidiPlay.app` solo si todo va bien.
+
+## Por dentro
+
+- **YouTube**: yt-dlp, en `~/Library/Application Support/AlvidiPlay`. Se baja de su GitHub oficial y se comprueba su huella SHA-256. Necesita Node 20 o Deno en el Mac.
+- **Sin ffmpeg**: se piden formatos que el Mac ya entiende (H.264 y AAC, hasta 1080p) y macOS une vídeo y sonido sin recomprimir.
+- **Cuando YouTube cambia**: la app lo reconoce por el error, busca versión nueva y ofrece actualizar. Si aún no hay arreglo, prepara un informe para copiarlo a un asistente.
+- **Liquid Glass**: el de Apple pide macOS 26 y sus herramientas. Hasta entonces se usa un cristal propio parecido (`Theme.swift`).
+- **Datos**: título, grupo, álbum y carátula van dentro de cada archivo (los mp3, wav y flac no se reescriben: se recuerdan aparte). Listas, fechas e historial están en la carpeta oculta `.alvidiplay`, junto a la música.
+- **Volumen igualado**: cada canción se mide una vez en LUFS (`Loudness.swift`) y se lleva a −16, el nivel de Apple Music. Las flojas solo suben hasta donde no saturan. Para ver las medidas: `… AlvidiPlay volumen ARCHIVO…`.
+- **Ritmo**: baja de una en una con una pausa. Si YouTube frena, espera 15, 30 o 60 minutos y sigue solo.
+- **Prueba de arrastrar** (con una COPIA de la biblioteca, borra sus listas): `… AlvidiPlay arrastre --carpeta COPIA --fotos CARPETA` también retrata las pantallas.
+- **Pruebas**: `AlvidiPlay.app/Contents/MacOS/AlvidiPlay pruebas`. Con YouTube de verdad: `… AlvidiPlay youtube ENLACE CARPETA`. Para abrir la app con otra carpeta sin tocar la tuya: `open -n AlvidiPlay.app --args --carpeta RUTA`.
+- **Nombres de los archivos**: «Canción - Grupo - Álbum» al descargar y al editar. `.alvidiplay/nombres-al-abrir` (vacío) hace que al abrir se pasen los antiguos «Grupo - Canción», una sola vez.
+- **Onda de sonido**: `SoundShape.swift` lee graves, medios y agudos del archivo y `SoundWave.swift` los dibuja al ritmo de lo que suena, sin tocar el audio. Parada en pausa.

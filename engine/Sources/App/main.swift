@@ -1,0 +1,31 @@
+import AppKit
+
+// «AlvidiPlay pruebas» comprueba el motor sin abrir ventanas ni tocar los datos del usuario.
+if CommandLine.arguments.dropFirst().first == "pruebas" {
+    Task { @MainActor in exit(await SelfTest.run() ? 0 : 1) }
+    RunLoop.main.run()
+} else if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "youtube" {
+    Task { @MainActor in exit(await SelfTest.youtube(CommandLine.arguments[2], CommandLine.arguments[3]) ? 0 : 1) }
+    RunLoop.main.run()
+} else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "volumen" {
+    // «AlvidiPlay volumen ARCHIVO…»: cómo suena cada uno y cómo queda igualado. Solo lee.
+    Task { @MainActor in
+        for path in CommandLine.arguments.dropFirst(2) {
+            let url = URL(fileURLWithPath: path)
+            guard let a = await Loudness.measure(url), let b = await Loudness.measure(url, gain: a.gain) else { print("sin sonido:", path); continue }
+            print(String(format: "%6.1f LUFS, pico %5.1f dB → %+5.1f dB → %6.1f LUFS, pico %5.1f dB  ", a.lufs, a.peak, 20 * log10(a.gain), b.lufs, b.peak) + url.lastPathComponent)
+        }
+        exit(0)
+    }
+    RunLoop.main.run()
+} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "nombres" {
+    Task { @MainActor in exit(await SelfTest.names(CommandLine.arguments[2]) ? 0 : 1) }
+    RunLoop.main.run()
+} else if CommandLine.arguments.dropFirst().first == "arrastre" {
+    // Nunca pasa a primer plano: si no, se come lo que el usuario esté escribiendo en otro programa.
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    Task { @MainActor in exit(await DragTest.run() ? 0 : 1) }
+    NSApplication.shared.run()
+} else {
+    AlvidiPlayApp.main()
+}

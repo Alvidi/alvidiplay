@@ -1,0 +1,352 @@
+import AVFoundation
+import Foundation
+import ImageIO
+
+/// Pruebas del motor. Usan archivos creados en el momento y un descargador de mentira: no salen a internet.
+@MainActor
+enum SelfTest {
+    private static var failures = 0
+    private static func check(_ ok: Bool, _ what: String) {
+        print((ok ? "bien   " : "FALLA  ") + what)
+        if !ok { failures += 1 }
+    }
+    private static func wait(_ seconds: Double = 15, until done: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if done() { return true }; try? await Task.sleep(nanoseconds: 100_000_000) }
+        return done()
+    }
+    private static func tracks(_ url: URL, _ type: AVMediaType) async -> Int {
+        (try? await AVURLAsset(url: url).loadTracks(withMediaType: type).count) ?? -1
+    }
+
+    static func run() async -> Bool {
+        let fm = FileManager.default
+        let box = fm.temporaryDirectory.appendingPathComponent("AlvidiPlay-pruebas-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: box) }
+        do {
+            try fm.createDirectory(at: box, withIntermediateDirectories: true)
+            links()
+            problems()
+            check(DownloadTool.isNewer("2026.08.19", than: "2026.07.04"), "versión nueva")
+            check(DownloadTool.isNewer("2026.08.19.1", than: "2026.08.19"), "versión con número detrás")
+            check(!DownloadTool.isNewer("2026.08.19", than: "2026.08.19"), "misma versión")
+            check(MediaFinisher.safeName("../AC/DC: \"Hola\"\n") == "-AC-DC- \"Hola\"-", "nombre de archivo seguro")
+            check(MediaFinisher.safeName(String(repeating: "ñ", count: 400)).utf8.count <= 200, "nombre largo")
+
+            let samples = box.appendingPathComponent("muestras")
+            try fm.createDirectory(at: samples, withIntermediateDirectories: true)
+            try makeAudio(samples.appendingPathComponent("a.m4a"), seconds: 2)
+            try makeAudio(samples.appendingPathComponent("a.wav"), seconds: 2, wav: true)
+            try makePicture(samples.appendingPathComponent("c.jpg"))
+            try await makeVideo(samples.appendingPathComponent("v.mp4"), seconds: 2)
+            try await downloads(box, samples)
+            try await playback(box)
+            try await loudness(box)
+            try await editing(box, samples)
+        } catch { check(false, "error inesperado: \(error)") }
+        print(failures == 0 ? "TODO BIEN" : "\(failures) FALLOS")
+        return failures == 0
+    }
+
+    /// «AlvidiPlay youtube ENLACE CARPETA»: prueba los tres modos con YouTube de verdad, con el yt-dlp instalado.
+    static func youtube(_ link: String, _ folder: String) async -> Bool {
+        let library = Library(fixedRoot: URL(fileURLWithPath: folder, isDirectory: true))
+        let down = Downloader(library: library, tool: DownloadTool())
+        check(down.tool.status == .ready, "yt-dlp instalado (\(down.tool.version ?? "?"))")
+        for mode in DownloadMode.allCases { check(down.add(link, mode: mode) == 1, "acepta el enlace: \(mode.label)") }
+        check(await wait(300) { down.jobs.allSatisfy { !$0.active } }, "terminan")
+        for job in down.jobs {
+            check(job.state == .done, "\(job.mode.label): \(job.state) «\(job.title)»")
+            if !job.log.isEmpty { print(job.log) }
+        }
+        _ = await wait { library.tracks.count >= 3 }
+        for t in library.tracks {
+            let art = await ArtworkStore.shared.image(for: t, pixels: 600)
+            print("\(t.id) | \(t.title) | \(t.artist) | \(clockText(t.duration)) | sonido \(await tracks(t.url, .audio)) vídeo \(await tracks(t.url, .video)) | carátula \(art.map { "\($0.width)x\($0.height)" } ?? "no")")
+        }
+        return failures == 0
+    }
+
+    private static func links() {
+        let id = "dQw4w9WgXcQ"
+        for good in ["https://www.youtube.com/watch?v=\(id)&list=PL1&t=3s", "youtu.be/\(id)?si=x", "https://music.youtube.com/watch?v=\(id)",
+                     "https://m.youtube.com/shorts/\(id)", "https://www.youtube.com/live/\(id)"] {
+            check(YouTubeLink.id(good) == id, "enlace \(good)")
+        }
+        for bad in ["https://youtube.com.malo.es/watch?v=\(id)", "https://vimeo.com/1", "--exec", "https://www.youtube.com/playlist?list=PL1", "hola"] {
+            check(YouTubeLink.id(bad) == nil, "rechaza \(bad)")
+        }
+        check(YouTubeLink.ids(in: "youtu.be/\(id)\nyoutu.be/\(id) youtu.be/aaaaaaaaaaa").count == 2, "varios enlaces sin repetir")
+    }
+
+    private static func problems() {
+        check(.from("ERROR: [youtube] x: nsig extraction failed") == DownloadProblem.youtubeChanged, "detecta cambio de YouTube")
+        check(.from("ERROR: unable to download video data: HTTP Error 403: Forbidden") == DownloadProblem.youtubeChanged, "detecta 403")
+        check(.from("ERROR: [youtube] x: Private video. please report this issue") == DownloadProblem.unavailable, "detecta vídeo privado")
+        check(.from("ERROR: [youtube] x: This video is unavailable") == DownloadProblem.unavailable, "detecta vídeo que no existe")
+        check(.from("ERROR: Failed to resolve 'www.youtube.com'") == DownloadProblem.network, "detecta sin conexión")
+        check(.from("ERROR: Sign in to confirm you’re not a bot") == DownloadProblem.blocked, "detecta bloqueo")
+    }
+
+    private static func downloads(_ box: URL, _ samples: URL) async throws {
+        let fm = FileManager.default
+        // Imita a yt-dlp: mismas opciones, mismas líneas y mismos archivos.
+        let fake = box.appendingPathComponent("yt-dlp")
+        let script = """
+        #!/bin/sh
+        while [ $# -gt 0 ]; do case "$1" in -f) F="$2"; shift;; -P) D="$2"; shift;; --) U="$2"; shift;; esac; shift; done
+        case "$U" in *roto0000000) echo "ERROR: [youtube] nsig extraction failed" >&2; exit 1;; *freno000000) echo "ERROR: Sign in to confirm you're not a bot" >&2; exit 1;; *lento000000) exec sleep 60;; esac
+        echo "ALVIDI-TITULO|Canción / de prueba"
+        case "$F" in *bestvideo*) cp "$MUESTRAS/v.mp4" "$D/137.mp4"; echo "ALVIDI-AVANCE|50|100|NA"; echo "ALVIDI-AVANCE|100|100|NA";; esac
+        case "$F" in *bestaudio*) cp "$MUESTRAS/a.m4a" "$D/140.m4a"; echo "ALVIDI-AVANCE|1|100|NA"; echo "ALVIDI-AVANCE|100|100|NA";; esac
+        echo '{"title":"Canción / de prueba","uploader":"Alvidi - Topic"}' > "$D/140.info.json"
+        """
+        try script.replacingOccurrences(of: "$MUESTRAS", with: samples.path).write(to: fake, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+
+        let root = box.appendingPathComponent("Biblioteca")
+        let library = Library(fixedRoot: root)
+        check(Library.isFolder(root.appendingPathComponent("Música")) && Library.isFolder(root.appendingPathComponent("Vídeo")), "crea Música y Vídeo")
+        let down = Downloader(library: library, tool: DownloadTool(binary: fake))
+        down.rest = 0.2
+        for mode in DownloadMode.allCases { down.add("youtu.be/aaaaaaaaaaa", mode: mode) }
+        check(await wait { down.jobs.allSatisfy { !$0.active } }, "terminan las tres descargas")
+        for j in down.jobs where j.state != .done { check(false, "\(j.mode.label): \(j.state) \(j.log)") }
+        check(await wait { library.tracks.count == 3 }, "la biblioteca ve los tres archivos (ve \(library.tracks.count))")
+
+        let song = root.appendingPathComponent("Música/Canción - de prueba - Alvidi.m4a")
+        let film = root.appendingPathComponent("Vídeo/Canción - de prueba - Alvidi.mp4")
+        let mute = root.appendingPathComponent("Vídeo/Canción - de prueba - Alvidi (sin sonido).mp4")
+        let counts = [await tracks(song, .audio), await tracks(song, .video), await tracks(film, .audio), await tracks(film, .video),
+                      await tracks(mute, .audio), await tracks(mute, .video)]
+        check(counts == [1, 0, 1, 1, 0, 1], "cada modo guarda las pistas que toca \(counts)")
+        check(library.music.first?.title == "Canción / de prueba" && library.tracks.allSatisfy { $0.artist == "Alvidi" }, "título y autor dentro del archivo")
+
+        down.add("youtu.be/roto0000000", mode: .audio)
+        check(await wait { down.youtubeChanged && down.tool.updateAvailable }, "avisa de que YouTube ha cambiado y hace falta actualizar")
+        await down.updateAndRetry()
+        check(!down.tool.updateAvailable, "actualizar quita el aviso de versión")
+        check(down.jobs.first?.active == true, "al actualizar repite lo que había fallado")
+        check(await wait { down.youtubeChanged && !down.tool.updateAvailable }, "si sigue fallando con la última, avisa sin ofrecer actualizar")
+        down.add("youtu.be/lento000000", mode: .audio)
+        check(await wait { down.jobs.first?.state == .downloading }, "empieza la lenta")
+        if let id = down.jobs.first?.id { down.cancel(id) }
+        down.add("youtu.be/aaaaaaaaaaa", mode: .audio)
+        check(await wait { down.jobs.first?.state == .done }, "tras cancelar sigue con la siguiente")
+        check(!down.youtubeChanged, "el aviso se quita cuando vuelve a funcionar")
+        check(await wait { library.music.count == 2 }, "no pisa un archivo con el mismo nombre")
+
+        down.rest = 0.2; down.longRest = 0.2; down.cooldowns = [1.5]
+        down.add("youtu.be/freno000000", mode: .audio)
+        check(await wait { down.pausedUntil != nil && down.jobs.first?.state == .waiting }, "si YouTube frena, la cola espera sin perder la descarga")
+        check(await wait { if case .failed(.blocked) = down.jobs.first?.state { return true } else { return false } }, "reintenta sola y, si sigue frenado, lo dice")
+        let again = Downloader(library: library, tool: DownloadTool(binary: fake))
+        check(await wait { again.jobs.count == down.jobs.count && again.jobs.first?.video == "freno000000" }, "el historial sigue ahí al volver a abrir")
+
+        // Meter y quitar archivos a mano, como desde el Finder.
+        let hand = root.appendingPathComponent("Música/a mano.m4a")
+        try fm.copyItem(at: samples.appendingPathComponent("a.m4a"), to: hand)
+        check(await wait { library.music.contains { $0.title == "a mano" } }, "ve un archivo metido a mano")
+        try fm.removeItem(at: hand)
+        check(await wait { !library.music.contains { $0.title == "a mano" } }, "ve que se ha quitado")
+    }
+
+    private static func editing(_ box: URL, _ samples: URL) async throws {
+        let fm = FileManager.default
+        check(TagEditor.split("Queen – Bohemian Rhapsody (Official Video Remastered) | Canal") ?? ("", "") == ("Queen", "Bohemian Rhapsody"), "separa grupo y canción")
+        check(TagEditor.split("Sin guion") == nil, "no separa si no hay guion")
+        let root = box.appendingPathComponent("Editar")
+        let library = Library(fixedRoot: root)
+        try fm.copyItem(at: samples.appendingPathComponent("a.m4a"), to: root.appendingPathComponent("Música/uno.m4a"))
+        try fm.copyItem(at: samples.appendingPathComponent("v.mp4"), to: root.appendingPathComponent("Vídeo/dos (sin sonido).mp4"))
+        try fm.copyItem(at: samples.appendingPathComponent("a.wav"), to: root.appendingPathComponent("Música/tres.wav"))
+        check(await wait { library.tracks.count == 3 }, "lee los tres")
+        guard let one = library.tracks.first(where: { $0.title == "uno" }), let two = library.videos.first,
+              let three = library.tracks.first(where: { $0.title == "tres" }) else { return }
+        let list = library.addPlaylist("Mi lista", items: [one.id, two.id, three.id])
+
+        check(library.tracks.allSatisfy { abs($0.added.timeIntervalSinceNow) < 120 }, "fecha en que se añadió")
+
+        let player = Player(remote: false)
+        player.volume = 0
+        player.play(one, in: [one])
+        _ = await wait(5) { player.clock.time > 0.2 }
+        let picture = try Data(contentsOf: samples.appendingPathComponent("c.jpg"))
+        let a = try await library.edit(one, tags: .init(title: "Canción", artist: "AC/DC", album: "Disco"), art: .replace(picture))
+        player.replace(one.id, with: a)
+        let b = try await library.edit(two, tags: .init(title: "Clip", artist: "Grupo", album: "Disco"), art: .replace(picture))
+        let c = try await library.edit(three, tags: .init(title: "Onda", artist: "Grupo", album: "Disco"))
+        check([a, b, c].map(\.id) == ["Música/Canción - AC-DC - Disco.m4a", "Vídeo/Clip - Grupo - Disco (sin sonido).mp4", "Música/Onda - Grupo - Disco.wav"], "el archivo cambia de nombre \([a, b, c].map(\.id))")
+        check(!fm.fileExists(atPath: one.url.path) && !fm.fileExists(atPath: two.url.path), "no deja el archivo viejo")
+        let t = player.clock.time
+        check(await wait(4) { player.clock.time > t + 0.3 || player.clock.time >= 1.9 || !player.playing }, "sigue sonando mientras se edita")
+        player.stop()
+
+        // Otra biblioteca nueva sobre la misma carpeta: lo que se lee viene de los archivos, no de la memoria.
+        let fresh = Library(fixedRoot: root)
+        check(await wait { fresh.tracks.count == 3 }, "tres tras volver a abrir")
+        check(Set(fresh.tracks.map { $0.title + "|" + $0.artist + "|" + $0.album }) == ["Canción|AC/DC|Disco", "Clip|Grupo|Disco", "Onda|Grupo|Disco"],
+              "los datos están guardados \(fresh.tracks.map(\.tags))")
+        check(fresh.playlists.first?.id == list && fresh.playlists.first.map { fresh.tracks(in: $0).count } == 3, "la lista sigue a los archivos renombrados")
+        check(fresh.tracks.first { $0.title == "Canción" }?.added == one.added, "editar no cambia la fecha en que se añadió")
+        func find(_ text: String) -> Set<String> { Set(matching(text, fresh.tracks).map(\.title)) }
+        check(find("acdc") == ["Canción"] && find("cancion") == ["Canción"] && find("GRU") == ["Clip", "Onda"] && find("onda grupo") == ["Onda"]
+              && find("disc").count == 3 && find("nada").isEmpty
+              && find("cansion") == ["Canción"] && find("gurpo") == ["Clip", "Onda"] && find("cancoin") == ["Canción"] && find("xyz").isEmpty && find("perro").isEmpty, "el buscador encuentra trozos, sin acentos ni signos")
+        check({
+            let name = SortOrder(column: .title, up: true), back = name.pressed(.title)
+            return name.sorted(fresh.tracks).map(\.title) == ["Canción", "Clip", "Onda"] && back.sorted(fresh.tracks).map(\.title) == ["Onda", "Clip", "Canción"]
+                && name.pressed(.added) == .init(column: .added, up: false) && SortOrder(rawValue: back.rawValue) == back
+                && SortOrder.cycle(nil, .title) == name && SortOrder.cycle(name, .title) == back && SortOrder.cycle(back, .title) == nil
+        }(), "ordena")
+        guard let song = fresh.tracks.first(where: { $0.title == "Canción" }), let clip = fresh.videos.first else { return }
+        check(await ArtworkStore.shared.image(for: song, pixels: 100) != nil, "carátula nueva")
+        check(abs(song.duration - one.duration) < 0.1 && abs(clip.duration - two.duration) < 0.1, "misma duración")
+        let bare = try await fresh.edit(song, tags: .init(title: "canción", artist: "AC/DC", album: ""), art: .remove)
+        check(bare.url.lastPathComponent == "canción - AC-DC.m4a", "sin álbum, solo canción y grupo")
+        check(await ArtworkStore.shared.image(for: bare, pixels: 100) == nil, "carátula quitada")
+        let upper = try await fresh.edit(bare, tags: .init(title: "Canción", artist: "AC/DC", album: ""))
+        check(upper.url.lastPathComponent == "Canción - AC-DC.m4a", "cambia solo una mayúscula sin añadir un 2")
+        try await oldNames(fresh, list)
+        fresh.update(list) { $0.items.reverse() }
+        fresh.removePlaylist(list)
+        check(Library(fixedRoot: root).playlists.isEmpty, "borrar la lista")
+        let left = try fm.contentsOfDirectory(atPath: root.appendingPathComponent("Música").path).filter { $0.hasPrefix(".") }
+        check(left.isEmpty, "no deja restos \(left)")
+    }
+
+    /// Una biblioteca con los nombres de antes («Grupo - Canción») pasa a los de ahora sin perder listas ni fechas.
+    private static func oldNames(_ now: Library, _ list: UUID) async throws {
+        let fm = FileManager.default
+        let old = now.root!.deletingLastPathComponent().appendingPathComponent("Antigua")
+        try fm.copyItem(at: now.root!, to: old)
+        let data = old.appendingPathComponent(".alvidiplay/biblioteca.json")
+        var text = try String(contentsOf: data, encoding: .utf8)
+        for (new, before) in [("Canción - AC-DC.m4a", "AC-DC - Canción.m4a"), ("Onda - Grupo - Disco.wav", "Grupo - Onda.wav")] {
+            try fm.moveItem(at: old.appendingPathComponent("Música/" + new), to: old.appendingPathComponent("Música/" + before))
+            text = text.replacingOccurrences(of: new, with: before)
+        }
+        // Este lo puso el usuario a su manera.
+        try fm.moveItem(at: old.appendingPathComponent("Vídeo/Clip - Grupo - Disco (sin sonido).mp4"), to: old.appendingPathComponent("Vídeo/el mío.mp4"))
+        text = text.replacingOccurrences(of: "Clip - Grupo - Disco (sin sonido).mp4", with: "el mío.mp4")
+        try text.write(to: data, atomically: true, encoding: .utf8)
+        let untouched = Library(fixedRoot: old)
+        check(await wait(15, until: { untouched.tracks.count == 3 }) && untouched.tracks.contains { $0.id == "Música/AC-DC - Canción.m4a" }, "sin permiso no cambia ningún nombre")
+        try Data().write(to: old.appendingPathComponent(".alvidiplay/nombres-al-abrir"))
+        let library = Library(fixedRoot: old)
+        check(await wait { library.tracks.count == 3 }, "lee la biblioteca antigua")
+        let items = library.playlists.first { $0.id == list }?.items ?? []
+        check(items == ["Música/Canción - AC-DC.m4a", "Vídeo/el mío.mp4", "Música/Onda - Grupo - Disco.wav"] && library.tracks.map(\.id).sorted() == items.sorted(), "pone los nombres de ahora \(items)")
+        check(library.tracks.first { $0.title == "Onda" }?.album == "Disco" && library.tracks.allSatisfy { t in now.tracks.contains { $0.title == t.title && $0.added == t.added } }, "conserva datos y fechas")
+    }
+
+    /// «AlvidiPlay nombres COPIA»: abre una copia de una biblioteca y enseña cómo quedan archivos y listas.
+    static func names(_ path: String) async -> Bool {
+        let library = Library(fixedRoot: URL(fileURLWithPath: path))
+        guard await wait(15, until: { !library.tracks.isEmpty }) else { return false }
+        for t in library.tracks { print(t.id, "|", t.title, "|", t.artist, "|", t.album) }
+        for p in library.playlists { print(p.name, library.tracks(in: p).map(\.title)) }
+        return true
+    }
+
+    private static func playback(_ box: URL) async throws {
+        let library = Library(fixedRoot: box.appendingPathComponent("Biblioteca"))
+        check(await wait { library.tracks.count == 4 }, "vuelve a leer la biblioteca")
+        let player = Player(remote: false)
+        player.volume = 0
+        let list = library.tracks
+        guard list.count == 4 else { return }
+        player.play(list[0], in: list)
+        check(await wait(6) { player.clock.time > 0.3 }, "reproduce")
+        check(await wait(8) { player.index == 1 && player.playing }, "pasa sola a la siguiente")
+        player.pause()
+        player.toggleShuffle()
+        check(player.current?.id == list[1].id && player.queue.count == 4, "aleatorio no cambia lo que suena")
+        player.toggleShuffle()
+        check(player.queue == list, "quitar aleatorio recupera el orden")
+        player.forget(list[0].id)
+        check(player.current?.id == list[1].id && player.queue.count == 3, "quitar una anterior no cambia lo que suena")
+        player.stop()
+    }
+
+    /// Un tono de 1 kHz a tope en los dos lados mide 0 LUFS según la norma, así que los demás se saben de antemano.
+    private static func loudness(_ box: URL) async throws {
+        let root = box.appendingPathComponent("Volumen"), music = root.appendingPathComponent("Música")
+        let library = Library(fixedRoot: root)
+        func tone(_ name: String, db: Double, spike: Bool = false) throws {
+            let file = try AVAudioFile(forWriting: music.appendingPathComponent(name), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2])
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000 * 5)!
+            buffer.frameLength = buffer.frameCapacity
+            for c in 0..<2 { for i in 0..<Int(buffer.frameLength) {
+                buffer.floatChannelData![c][i] = spike && i == 100_000 ? 0.5 : Float(pow(10, db / 20) * sin(2 * .pi * 1000 * Double(i) / 48_000))
+            } }
+            try file.write(from: buffer)
+        }
+        try tone("fuerte.wav", db: -6); try tone("floja.wav", db: -24); try tone("floja con golpe.wav", db: -24, spike: true)
+        library.rescan()
+        let store = LoudnessStore(library: library, defaults: nil)
+        check(await wait(20, until: { library.tracks.count == 3 && library.tracks.allSatisfy { store.level($0) != nil } }), "mide las tres")
+        func gain(_ name: String) -> Double { library.tracks.first { $0.title == name }.flatMap { store.gain($0) }.map { 20 * log10(Double($0)) } ?? .nan }
+        check(abs(gain("fuerte") + 10) < 0.2, "baja la fuerte \(gain("fuerte"))")
+        check(abs(gain("floja") - 8) < 0.2, "sube la floja \(gain("floja"))")
+        check(abs(gain("floja con golpe") - 4.5) < 0.2, "no la sube tanto si fuera a saturar \(gain("floja con golpe"))")
+        guard let quiet = library.tracks.first(where: { $0.title == "floja" }), let loud = library.tracks.first(where: { $0.title == "fuerte" }), let g = store.gain(quiet) else { return }
+        let after = await Loudness.measure(quiet.url, gain: g)
+        check(abs((after?.lufs ?? 0) - Loudness.target) < 0.2, "queda en \(after?.lufs ?? 0) LUFS")
+
+        let player = Player(remote: false)
+        player.volume = 0.5
+        player.gainFor = { store.gain($0) }
+        store.changed = { player.updateGain() }
+        player.play(loud, in: [loud, quiet])
+        check(abs(player.av.volume - 0.5 * store.gain(loud)!) < 0.001 && player.av.currentItem?.audioMix == nil, "el reproductor baja la fuerte")
+        player.next()
+        check(await wait(5) { player.av.currentItem?.audioMix != nil } && player.av.volume == 0.5, "y sube la floja")
+        store.on = false
+        check(await wait(5) { player.av.currentItem?.audioMix == nil } && player.av.volume == 0.5 && player.gain == 1, "apagado, vuelve al volumen original")
+        player.stop()
+
+        let list = library.addPlaylist("L", items: [loud.id])
+        check(library.add([loud.id, quiet.id], to: list) == [loud.id] && library.playlists.first?.items == [loud.id, quiet.id], "la repetida no entra en la lista")
+    }
+
+    private static func makePicture(_ url: URL) throws {
+        let c = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.setFillColor(red: 1, green: 0.3, blue: 0.2, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let d = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(d, c.makeImage()!, nil)
+        guard CGImageDestinationFinalize(d) else { throw MediaFinisher.Failure("sin imagen") }
+    }
+
+    private static func makeAudio(_ url: URL, seconds: Double, wav: Bool = false) throws {
+        let rate = 44_100.0
+        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: wav ? kAudioFormatLinearPCM : kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2])
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(rate * seconds))!
+        buffer.frameLength = buffer.frameCapacity
+        for c in 0..<2 { for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData![c][i] = 0.2 * sinf(Float(i) * 2 * .pi * 440 / Float(rate)) } }
+        try file.write(from: buffer)
+    }
+
+    private static func makeVideo(_ url: URL, seconds: Int) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? MediaFinisher.Failure("sin vídeo") }
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<(seconds * 10) {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 5_000_000) }
+            var pixel: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pixel)
+            CVPixelBufferLockBaseAddress(pixel!, [])
+            memset(CVPixelBufferGetBaseAddress(pixel!)!, Int32(frame * 10), CVPixelBufferGetDataSize(pixel!))
+            CVPixelBufferUnlockBaseAddress(pixel!, [])
+            adaptor.append(pixel!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+    }
+}

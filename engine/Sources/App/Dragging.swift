@@ -1,0 +1,126 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Arrastrar canciones y vídeos a las listas.
+///
+/// No se usa el arrastre de `List` porque, si se coge la fila por una zona vacía, macOS cree que se quieren
+/// seleccionar varias y cuesta que arranque. Aquí empieza al mover el ratón 3 puntos, se coja por donde se coja.
+extension UTType { static let alvidiTrack = UTType(exportedAs: "com.alvidiplay.cancion") }
+
+private let boardType = NSPasteboard.PasteboardType(UTType.alvidiTrack.identifier)
+
+/// Lo que se está arrastrando ahora, en orden.
+func draggedTracks() -> [String] {
+    (NSPasteboard(name: .drag).pasteboardItems ?? []).compactMap { $0.data(forType: boardType) }.map { String(decoding: $0, as: UTF8.self) }
+}
+
+@MainActor
+final class DragController: NSObject, NSDraggingSource {
+    static let shared = DragController()
+    private let areas = NSHashTable<DragArea.Area>.weakObjects()
+    private var monitor: Any?
+    /// Para las pruebas: recibe lo que se iba a arrastrar en vez de empezar un arrastre de verdad.
+    var rehearsal: (([NSPasteboardItem]) -> Void)?
+
+    func add(_ area: DragArea.Area) {
+        areas.add(area)
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            MainActor.assumeIsolated { DragController.shared.pressed(event) }
+        }
+    }
+
+    /// Espera a ver qué hace el ratón: si se mueve, arrastra; si se suelta, era un clic y sigue su camino normal.
+    private func pressed(_ down: NSEvent) -> NSEvent? {
+        guard let window = down.window, down.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+              let area = areas.allObjects.first(where: { $0.window === window && $0.visibleRect.contains($0.convert(down.locationInWindow, from: nil)) }),
+              area.enabled() else { return down }
+        while let event = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if event.type == .leftMouseUp { NSApp.postEvent(event, atStart: true); return down }
+            if hypot(event.locationInWindow.x - down.locationInWindow.x, event.locationInWindow.y - down.locationInWindow.y) >= 3 {
+                begin(area, down)
+                return nil
+            }
+        }
+        return down
+    }
+
+    private func begin(_ area: DragArea.Area, _ event: NSEvent) {
+        let tracks = area.tracks()
+        guard let first = tracks.first else { return }
+        let items = tracks.map { track in
+            let item = NSPasteboardItem()
+            item.setData(Data(track.id.utf8), forType: boardType)
+            return item
+        }
+        if let rehearsal { rehearsal(items); return }
+        let renderer = ImageRenderer(content: DragChip(track: first, cover: ArtworkStore.shared.cached(first, pixels: 120), count: tracks.count))
+        renderer.scale = area.window?.backingScaleFactor ?? 2
+        let picture = renderer.nsImage ?? NSImage()
+        let mouse = area.convert(event.locationInWindow, from: nil)
+        let dragging = items.enumerated().map { n, item in
+            let d = NSDraggingItem(pasteboardWriter: item)
+            // Una sola etiqueta junto al ratón, lleve una o veinte.
+            d.setDraggingFrame(NSRect(origin: NSPoint(x: mouse.x - 18, y: mouse.y - picture.size.height / 2), size: n == 0 ? picture.size : NSSize(width: 1, height: 1)),
+                               contents: n == 0 ? picture : nil)
+            return d
+        }
+        let session = area.beginDraggingSession(with: dragging, event: event, source: self)
+        session.draggingFormation = .none
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+
+    nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? [.copy, .move, .generic] : []
+    }
+    nonisolated func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+}
+
+/// Va detrás de una fila o de un vídeo y marca la zona por la que se puede coger.
+struct DragArea: NSViewRepresentable {
+    let tracks: () -> [Track]
+    let enabled: () -> Bool
+
+    final class Area: NSView {
+        var tracks: () -> [Track] = { [] }
+        var enabled: () -> Bool = { true }
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { if window != nil { DragController.shared.add(self) } }
+    }
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) { view.tracks = tracks; view.enabled = enabled }
+}
+
+/// Lo que acompaña al ratón.
+private struct DragChip: View {
+    let track: Track
+    let cover: CGImage?
+    let count: Int
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let cover { Image(decorative: cover, scale: 1).resizable().scaledToFill() }
+                else { Theme.gradient.overlay { Image(systemName: track.kind == .video ? "film" : "music.note").foregroundStyle(.white) } }
+            }
+            .frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text(count == 1 ? track.title : "\(count) elementos").fontWeight(.semibold).lineLimit(1).foregroundStyle(.white).frame(maxWidth: 220, alignment: .leading).fixedSize()
+        }
+        .padding(6).padding(.trailing, 8)
+        .background(Theme.blue, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+extension View {
+    /// Acepta canciones y vídeos arrastrados, en el orden en que venían.
+    func acceptsTracks(_ over: Binding<Bool>, _ done: @escaping @MainActor ([String]) -> Void) -> some View {
+        onDrop(of: [.alvidiTrack], isTargeted: over) { _ in
+            // Se lee del portapapeles de arrastre, que ya lo tiene todo; pedírselo a los `NSItemProvider` se queda esperando.
+            let ids = draggedTracks()
+            guard !ids.isEmpty else { return false }
+            // Fuera del arrastre, para que lo que se abra no lo deje a medias.
+            Task { @MainActor in done(ids) }
+            return true
+        }
+    }
+}

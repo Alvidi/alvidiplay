@@ -1,0 +1,152 @@
+import AppKit
+import SwiftUI
+
+/// Todo lo que comparte la app.
+@MainActor
+final class AppModel: ObservableObject {
+    enum Screen: Hashable { case music, videos, playlist(UUID), download, options }
+    enum Sheet: Identifiable {
+        case edit(Track), newPlaylist([String]), rename(String, (String) -> Void)
+        var id: String {
+            switch self {
+            case .edit(let t): "editar" + t.id
+            case .newPlaylist: "lista"
+            case .rename: "nombre"
+            }
+        }
+    }
+
+    @Published var screen: Screen = .music
+    @Published var nowPlayingOpen = false
+    @Published var search = ""
+    @Published var alert: String?
+    @Published var sheet: Sheet?
+    @Published var fullScreen = false
+    @Published var deleting: Library.Playlist?
+    /// Cambia cada vez que se pulsa ⌘F.
+    @Published var findPressed = 0
+
+    let library: Library
+    let player = Player()
+    let tool: DownloadTool
+    let downloader: Downloader
+    let loudness: LoudnessStore
+    private var keys: Any?
+    private var windowTokens: [NSObjectProtocol] = []
+
+    init() {
+        // «--carpeta ruta» abre la app sobre una carpeta de pruebas sin tocar los ajustes del usuario.
+        let args = CommandLine.arguments
+        var fixed: URL?
+        if let i = args.firstIndex(of: "--carpeta"), i + 1 < args.count { fixed = URL(fileURLWithPath: args[i + 1], isDirectory: true) }
+        library = Library(fixedRoot: fixed)
+        // «--descargador ruta» usa un yt-dlp de mentira, para probar los avisos sin internet.
+        var fake: URL?
+        if fixed != nil, let i = args.firstIndex(of: "--descargador"), i + 1 < args.count { fake = URL(fileURLWithPath: args[i + 1]) }
+        tool = DownloadTool(binary: fake)
+        downloader = Downloader(library: library, tool: tool)
+        loudness = LoudnessStore(library: library)
+        player.gainFor = { [loudness] in loudness.gain($0) }
+        loudness.changed = { [player] in player.updateGain() }
+        for (name, on) in [(NSWindow.didEnterFullScreenNotification, true), (NSWindow.willExitFullScreenNotification, false)] {
+            windowTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.fullScreen = on }
+            })
+        }
+        // La barra espaciadora pausa y sigue, salvo cuando se está escribiendo.
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 49, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                  !(event.window?.firstResponder is NSTextView) else { return event }
+            return MainActor.assumeIsolated {
+                guard let self, self.player.current != nil else { return event }
+                self.player.toggle()
+                return nil
+            }
+        }
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Usar esta carpeta"
+        panel.message = "Elige dónde guardar tu música y tus vídeos. Dentro se crearán las carpetas «Música» y «Vídeo»."
+        panel.directoryURL = library.root?.deletingLastPathComponent()
+            ?? FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            if url != library.root { player.stop() }
+            try library.open(url)
+        } catch {
+            alert = "No puedo usar esa carpeta: \(error.localizedDescription)"
+        }
+    }
+
+    func rename(_ list: Library.Playlist) { sheet = .rename(list.name) { [library] new in library.update(list.id) { $0.name = new } } }
+
+    /// Añade a una lista y avisa de las que ya estaban. Devuelve si ha entrado alguna.
+    @discardableResult
+    func add(_ ids: [String], to list: Library.Playlist) -> Bool {
+        let repeated = library.add(ids, to: list.id)
+        if let first = repeated.first {
+            let title = library.tracks.first { $0.id == first }?.title ?? first
+            alert = repeated.count == 1 ? "«\(title)» ya está en la lista «\(list.name)»."
+                : "\(repeated.count) ya estaban en la lista «\(list.name)»."
+            if repeated.count < ids.count { alert! += " He añadido \(ids.count - repeated.count == 1 ? "la otra" : "las demás")." }
+        }
+        return repeated.count < ids.count
+    }
+
+    func play(_ track: Track, in list: [Track]) {
+        player.play(track, in: list)
+        showIfVideo()
+    }
+
+    func showIfVideo() { if player.current?.kind == .video { nowPlayingOpen = true } }
+
+    func toggleFullScreen() { (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.toggleFullScreen(nil) }
+
+    func trash(_ track: Track) {
+        do { try library.moveToTrash(track); player.forget(track.id) }
+        catch { alert = "No he podido moverlo a la papelera: \(error.localizedDescription)" }
+    }
+}
+
+struct AlvidiPlayApp: App {
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        Window("AlvidiPlay", id: "principal") {
+            RootView()
+                .environmentObject(model)
+                .environmentObject(model.library)
+                .environmentObject(model.player)
+                .environmentObject(model.tool)
+                .environmentObject(model.downloader)
+                .environmentObject(model.loudness)
+                .frame(minWidth: 860, minHeight: 560)
+                .tint(Theme.blue)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1120, height: 740)
+        .commands {
+            CommandMenu("Reproducción") {
+                Button("Reproducir o pausar") { model.player.toggle() }.keyboardShortcut("p")
+                Button("Siguiente") { model.player.next() }.keyboardShortcut(.rightArrow)
+                Button("Anterior") { model.player.previous() }.keyboardShortcut(.leftArrow)
+                Divider()
+                Button("Editar lo que suena…") { if let t = model.player.current { model.sheet = .edit(t) } }.keyboardShortcut("i")
+                Divider()
+                Button("Aleatorio") { model.player.toggleShuffle() }
+                Button("Repetir") { model.player.cycleRepeat() }
+            }
+            CommandGroup(after: .textEditing) { Button("Buscar") { model.findPressed += 1 }.keyboardShortcut("f") }
+            CommandGroup(replacing: .newItem) {
+                Button("Lista nueva…") { model.sheet = .newPlaylist([]) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Descargar de YouTube…") { model.nowPlayingOpen = false; model.screen = .download }.keyboardShortcut("n")
+                Button("Cambiar la carpeta…") { model.chooseFolder() }
+            }
+        }
+    }
+}
