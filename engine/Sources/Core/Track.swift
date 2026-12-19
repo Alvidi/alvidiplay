@@ -14,6 +14,7 @@ struct Track: Identifiable, Hashable, Sendable {
     let kind: Kind
     var title: String
     var artist: String
+    /// En la app se llama «Grupo»: el mundo al que pertenece (ver Groups.swift).
     var album: String = ""
     var duration: Double
     var added: Date

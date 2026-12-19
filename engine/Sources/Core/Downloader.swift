@@ -306,13 +306,13 @@ final class Downloader: ObservableObject {
     }
 
     nonisolated static func info(_ files: [URL], video: String) -> MediaFinisher.Info {
-        struct Details: Decodable { let title: String?, track: String?, artist: String?, album: String?, uploader: String?, channel: String? }
+        struct Details: Decodable { let title: String?, track: String?, artist: String?, uploader: String?, channel: String? }
         let json = files.first { $0.lastPathComponent.hasSuffix(".info.json") }
         let d = json.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(Details.self, from: $0) }
         var artist = d?.artist ?? d?.uploader ?? d?.channel ?? ""
         if artist.hasSuffix(" - Topic") { artist.removeLast(8) }
         let picture = files.first { ["webp", "jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
-        return .init(title: d?.track ?? d?.title ?? video, artist: artist, album: d?.album ?? "", source: YouTubeLink.page(video),
+        return .init(title: d?.track ?? d?.title ?? video, artist: artist, source: YouTubeLink.page(video),
                      artwork: picture.flatMap { try? Data(contentsOf: $0) }.flatMap { ArtworkStore.jpeg($0) })
     }
 }

@@ -1,7 +1,8 @@
 import AVFoundation
 
-/// Cambia título, grupo, álbum y carátula dentro del archivo, sin recomprimir el sonido ni la imagen.
+/// Cambia título, artista, grupo y carátula dentro del archivo, sin recomprimir el sonido ni la imagen.
 enum TagEditor {
+    /// `album` es lo que en la app se llama «Grupo» (ver Groups.swift).
     struct Tags: Sendable, Equatable { var title: String, artist: String, album: String }
     enum Art: Sendable { case keep, remove, replace(Data) }
 
@@ -9,7 +10,7 @@ enum TagEditor {
     static func fileType(_ ext: String) -> AVFileType? {
         switch ext.lowercased() {
         case "m4a": .m4a
-        // «m4v» es el mismo contenedor que mp4, pero con etiquetas completas (grupo, álbum, comentario).
+        // «m4v» es el mismo contenedor que mp4, pero con etiquetas completas (artista, álbum, comentario).
         case "mp4", "m4v": .m4v
         case "mov": .mov
         default: nil
@@ -66,19 +67,19 @@ enum TagEditor {
         return all
     }
 
-    /// «Canción - Grupo - Álbum», en el mismo orden que se ve en la lista. Lo que falte se salta.
+    /// «Canción - Artista - Grupo», en el mismo orden que se ve en la lista. Lo que falte se salta.
     static func fileName(_ tags: Tags, old: String) -> String {
         let mute = " (sin sonido)"
         let name = [tags.title, tags.artist, tags.album].filter { !$0.isEmpty }.joined(separator: " - ")
         return MediaFinisher.safeName(name) + (old.hasSuffix(mute) ? mute : "")
     }
 
-    /// Cómo las nombraba AlvidiPlay antes al editar: «Grupo - Canción». Recién bajadas llevaban solo el título.
+    /// Cómo las nombraba AlvidiPlay antes al editar: «Artista - Canción». Recién bajadas llevaban solo el título.
     static func oldFileName(_ tags: Tags, old: String) -> String {
         fileName(.init(title: tags.artist.isEmpty ? tags.title : tags.artist + " - " + tags.title, artist: "", album: ""), old: old)
     }
 
-    /// Los títulos de YouTube suelen ser «Grupo - Canción (Official Video)». Los separa y quita la coletilla.
+    /// Los títulos de YouTube suelen ser «Artista - Canción (Official Video)». Los separa y quita la coletilla.
     static func split(_ title: String) -> (artist: String, title: String)? {
         for dash in [" - ", " – ", " — "] {
             guard let cut = title.range(of: dash) else { continue }

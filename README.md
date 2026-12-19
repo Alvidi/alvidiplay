@@ -16,10 +16,12 @@ También puedes meter tus archivos en esas carpetas desde el Finder: aparecen so
 
 - **Reproducir**: un clic selecciona y doble clic reproduce. Botón derecho para editar, reproducir a continuación o añadir a una lista.
 - **Listas**: arrastra canciones o vídeos hasta el nombre de la lista. Con el + creas una nueva. Arrastra una lista arriba o abajo para cambiarla de sitio. Tecla de borrar: quita de la lista, no borra el archivo. Doble clic en la lista, o el lápiz, cambia el nombre.
-- **Editar**: canción, grupo, álbum y carátula. El archivo pasa a llamarse «Canción - Grupo - Álbum».
+- **Editar**: grupo, canción, artista y carátula. El archivo pasa a llamarse «Canción - Artista - Grupo».
+- **Grupos**: etiquetas para juntar lo del mismo mundo. Al escribir uno recomienda los que ya tienes y se parecen. Pulsa un grupo, arriba o en la propia canción, para ver solo lo suyo: «Dragon Ball» enseña también Z y GT. Botón derecho en un grupo de arriba: cambia su nombre en todos sus archivos.
+- **Columna «Listas»**: en qué listas está cada canción. Pulsa una para abrirla.
 - **Borrar**: botón derecho, o la tecla de borrar en Música. Pregunta antes, y el archivo va a la Papelera.
 - **Teclado**: espacio pausa y sigue; ← y → atrasan o adelantan 10 segundos; ⌘← y ⌘→ cambian de canción.
-- **Buscar**: a la izquierda busca en todo; arriba, solo en la pantalla o lista que estés viendo (⌘F). Vale cualquier trozo de canción, grupo, álbum o archivo, sin importar acentos ni signos («acdc» encuentra AC/DC). Si te equivocas en una letra, también lo encuentra. Esc limpia el buscador.
+- **Buscar**: a la izquierda busca en todo; arriba, solo en la pantalla o lista que estés viendo (⌘F). Vale cualquier trozo de canción, artista, grupo o archivo, sin importar acentos ni signos («acdc» encuentra AC/DC). Si te equivocas en una letra, también lo encuentra. Esc limpia el buscador.
 - **Igualar volumen** (en Opciones): todas suenan igual de fuertes, sin tocar los archivos.
 - **Ordenar**: pulsa Nombre, Fecha o Duración; otra vez para darle la vuelta. En las listas, un tercer clic recupera el que pusiste a mano.
 
@@ -36,10 +38,10 @@ También puedes meter tus archivos en esas carpetas desde el Finder: aparecen so
 - **Sin ffmpeg**: se piden formatos que el Mac ya entiende (H.264 hasta 1080p; AV1 para 1440p y 4K, solo si el chip lo lee: M3 o posterior) y macOS une vídeo y sonido sin recomprimir.
 - **Cuando YouTube cambia**: la app lo reconoce por el error, busca versión nueva y ofrece actualizar. Si aún no hay arreglo, prepara un informe para copiarlo a un asistente.
 - **Liquid Glass**: el de Apple pide macOS 26 y sus herramientas. Hasta entonces se usa un cristal propio parecido (`Theme.swift`).
-- **Datos**: título, grupo, álbum y carátula van dentro de cada archivo (los mp3, wav y flac no se reescriben: se recuerdan aparte). Listas, fechas e historial están en la carpeta oculta `.alvidiplay`, junto a la música.
+- **Datos**: título, artista, grupo y carátula van dentro de cada archivo, el grupo en el campo «álbum» (los mp3, wav y flac no se reescriben: se recuerdan aparte). Listas, fechas e historial están en la carpeta oculta `.alvidiplay`, junto a la música.
 - **Volumen igualado**: cada canción se mide una vez en LUFS (`Loudness.swift`) y se lleva a −16, el nivel de Apple Music. Las flojas solo suben hasta donde no saturan. Para ver las medidas: `… AlvidiPlay volumen ARCHIVO…`.
 - **Ritmo**: baja de una en una con una pausa. Si YouTube frena, espera 15, 30 o 60 minutos y sigue solo.
 - **Prueba de arrastrar** (con una COPIA de la biblioteca, borra sus listas): `… AlvidiPlay arrastre --carpeta COPIA --fotos CARPETA` también retrata las pantallas.
 - **Pruebas**: `AlvidiPlay.app/Contents/MacOS/AlvidiPlay pruebas`. Con YouTube de verdad: `… AlvidiPlay youtube ENLACE CARPETA`. Para abrir la app con otra carpeta sin tocar la tuya: `open -n AlvidiPlay.app --args --carpeta RUTA`.
-- **Nombres de los archivos**: «Canción - Grupo - Álbum» al descargar y al editar. `.alvidiplay/nombres-al-abrir` (vacío) hace que al abrir se pasen los antiguos «Grupo - Canción», una sola vez.
+- **Nombres de los archivos**: «Canción - Artista - Grupo» al descargar y al editar. `.alvidiplay/nombres-al-abrir` (vacío) hace que al abrir se pasen los antiguos «Artista - Canción», una sola vez.
 - **Onda de sonido**: `SoundShape.swift` lee graves, medios y agudos del archivo y `SoundWave.swift` los dibuja al ritmo de lo que suena, sin tocar el audio. Parada en pausa.

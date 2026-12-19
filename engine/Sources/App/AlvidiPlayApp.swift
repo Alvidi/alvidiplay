@@ -16,7 +16,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    @Published var screen: Screen = .music
+    @Published var screen: Screen = .music { didSet { if screen != oldValue { group = nil } } }
+    /// El grupo que se está mirando; nil, todos.
+    @Published var group: String?
     @Published var nowPlayingOpen = false
     @Published var search = ""
     @Published var alert: String?
@@ -109,6 +111,30 @@ final class AppModel: ObservableObject {
     func showIfVideo() { if player.current?.kind == .video { nowPlayingOpen = true } }
 
     func toggleFullScreen() { (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.toggleFullScreen(nil) }
+
+    func inGroup(_ tracks: [Track]) -> [Track] { group.map { g in tracks.filter { Groups.belongs($0.album, to: g) } } ?? tracks }
+
+    /// Cambia el nombre del grupo en todas sus canciones y vídeos: dentro de cada archivo y en su nombre.
+    func rename(group old: String, to new: String) async {
+        let name = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Groups.key(name).isEmpty, name != old else { return }
+        var failed: [String] = []
+        for track in library.tracks where Groups.belongs(track.album, to: old) {
+            var tags = track.tags
+            tags.album = Groups.renamed(track.album, from: old, to: name)
+            guard tags != track.tags else { continue }
+            do { player.replace(track.id, with: try await library.edit(track, tags: tags)) } catch { failed.append(track.title) }
+        }
+        if let g = group, Groups.belongs(g, to: old) { group = Groups.renamed(g, from: old, to: name) }
+        if !failed.isEmpty { alert = "No he podido cambiar el grupo en: \(failed.joined(separator: ", "))." }
+    }
+
+    /// Enseña en Música o en Vídeos todo lo del grupo.
+    func show(group name: String, like track: Track) {
+        search = ""
+        screen = track.kind == .music ? .music : .videos
+        group = name
+    }
 
     func trash(_ track: Track) {
         do { try library.moveToTrash(track); player.forget(track.id) }

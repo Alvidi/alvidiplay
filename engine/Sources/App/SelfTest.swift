@@ -151,9 +151,27 @@ enum SelfTest {
         check(await wait { !library.music.contains { $0.title == "a mano" } }, "ve que se ha quitado")
     }
 
+    private static func groups() {
+        let names = ["Dragon ball GT", "Dragon Ball GT", "Dragon Ball GT", "Dragon Ball Z", "Pokémon", "Arcane", "Secret Level", "Star Wars", "Star Trek", "", "Space Jam"]
+        let tracks = names.enumerated().map { n, g in Track(id: "\(n)", url: URL(fileURLWithPath: "/\(n).m4a"), kind: .music, title: "\(n)", artist: "", album: g, duration: 1, added: .now) }
+        let all = Groups.all(in: tracks), worlds = Groups.worlds(all).map(\.name)
+        func count(_ g: String) -> Int? { all.first { $0.id == Groups.key(g) }?.count }
+        check(count("Dragon Ball") == 4 && count("dragonball gt") == 3 && count("Dragon Ball Z") == 1 && all.contains { $0.name == "Dragon Ball GT" }, "junta los grupos del mismo mundo \(all.map { "\($0.name) \($0.count)" })")
+        check(worlds == ["Arcane", "Dragon Ball", "Pokémon", "Secret Level", "Space Jam", "Star Trek", "Star Wars"] || worlds == ["Arcane", "Dragon ball", "Pokémon", "Secret Level", "Space Jam", "Star Trek", "Star Wars"], "no junta lo que no tiene que ver \(worlds)")
+        check(Groups.belongs("DragonBall Z", to: "Dragon Ball") && !Groups.belongs("Dragon Ball", to: "Dragon Ball Z") && !Groups.belongs("Dragon Balls", to: "Dragon Ball"), "Z entra en Dragon Ball y no al revés")
+        func ideas(_ typed: String, _ title: String = "") -> [String] { Groups.suggestions(typed, hint: title, from: all).map(Groups.key) }
+        let family = ["dragonball", "dragonballgt", "dragonballz"]
+        check(ideas("dra") == family && ideas("Dragon Ball S") == family && ideas("ball") == family && ideas("dragnball") == family, "recomienda al escribir \(ideas("dra")) \(ideas("Dragon Ball S")) \(ideas("dragnball"))")
+        check(Set(ideas("", "Dragon Ball Opening")) == Set(family) && ideas("", "ARCANE- Goodbye") == ["arcane"] && ideas("pokemn") == ["pokemon"] && ideas("", "Otra cosa") == [], "recomienda por el título \(ideas("", "Dragon Ball Opening"))")
+        check(Groups.renamed("Dragon ball GT", from: "Dragon Ball", to: "Bola de Dragón") == "Bola de Dragón GT" && Groups.renamed("dragonball gt", from: "Dragon Ball GT", to: "DB") == "DB"
+              && Groups.renamed("Arcane", from: "Dragon Ball", to: "X") == "Arcane", "cambia el nombre de un mundo entero")
+        check(ideas("xyz") == [] && !ideas("Arcane").contains("arcane"), "no recomienda lo que no pega ni lo ya escrito")
+    }
+
     private static func editing(_ box: URL, _ samples: URL) async throws {
         let fm = FileManager.default
-        check(TagEditor.split("Queen – Bohemian Rhapsody (Official Video Remastered) | Canal") ?? ("", "") == ("Queen", "Bohemian Rhapsody"), "separa grupo y canción")
+        check(TagEditor.split("Queen – Bohemian Rhapsody (Official Video Remastered) | Canal") ?? ("", "") == ("Queen", "Bohemian Rhapsody"), "separa artista y canción")
+        groups()
         check(TagEditor.split("Sin guion") == nil, "no separa si no hay guion")
         let root = box.appendingPathComponent("Editar")
         let library = Library(fixedRoot: root)
@@ -203,7 +221,7 @@ enum SelfTest {
         check(await ArtworkStore.shared.image(for: song, pixels: 100) != nil, "carátula nueva")
         check(abs(song.duration - one.duration) < 0.1 && abs(clip.duration - two.duration) < 0.1, "misma duración")
         let bare = try await fresh.edit(song, tags: .init(title: "canción", artist: "AC/DC", album: ""), art: .remove)
-        check(bare.url.lastPathComponent == "canción - AC-DC.m4a", "sin álbum, solo canción y grupo")
+        check(bare.url.lastPathComponent == "canción - AC-DC.m4a", "sin grupo, solo canción y artista")
         check(await ArtworkStore.shared.image(for: bare, pixels: 100) == nil, "carátula quitada")
         let upper = try await fresh.edit(bare, tags: .init(title: "Canción", artist: "AC/DC", album: ""))
         check(upper.url.lastPathComponent == "Canción - AC-DC.m4a", "cambia solo una mayúscula sin añadir un 2")

@@ -42,9 +42,23 @@ struct EditSheet: View {
                     }
                 }
                 Form {
+                    TextField("Grupo", text: $album, prompt: Text("Dragon Ball, Arcane…"))
+                    let ideas = Groups.suggestions(album, hint: track.title + " " + title + " " + artist, from: Groups.all(in: library.tracks))
+                    if !ideas.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(ideas, id: \.self) { name in
+                                    Button { album = name } label: {
+                                        Text(name).font(.callout).padding(.horizontal, 10).padding(.vertical, 3)
+                                            .background(Theme.blue.opacity(0.28), in: Capsule()).contentShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain).accessibilityLabel("Usar el grupo \(name)")
+                                }
+                            }
+                        }
+                    }
                     TextField(track.kind == .music ? "Canción" : "Título", text: $title)
-                    TextField("Grupo", text: $artist)
-                    TextField("Álbum", text: $album)
+                    TextField("Artista", text: $artist)
                     if let guess = TagEditor.split(title) {
                         Button("Separar en «\(guess.artist)» y «\(guess.title)»") { artist = guess.artist; title = guess.title }
                             .lineLimit(1)

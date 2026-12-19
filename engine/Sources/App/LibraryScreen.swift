@@ -1,12 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Filtra por lo escrito en «Buscar»: cualquier trozo de la canción, el grupo, el álbum o el nombre del archivo.
+/// Filtra por lo escrito en «Buscar»: cualquier trozo de la canción, el artista, el grupo o el nombre del archivo.
 /// Da igual mayúsculas, acentos, orden y signos: «acdc» encuentra AC/DC y «park linkin», Linkin Park.
 /// Si así no sale nada, perdona una letra mal («linkn» o «likin»), dos en las palabras largas.
 func matching(_ text: String, _ tracks: [Track]) -> [Track] {
-    func plain(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
-    func letters(_ s: String) -> String { String(s.filter { $0.isLetter || $0.isNumber }) }
+    let plain = Groups.plain, letters = Groups.key
     let words = plain(text).split(whereSeparator: \.isWhitespace).map(String.init)
     guard !words.isEmpty else { return tracks }
     let all = tracks.map { t in (t, [t.title, t.artist, t.album, t.url.deletingPathExtension().lastPathComponent].map(plain)) }
@@ -22,25 +21,8 @@ func matching(_ text: String, _ tracks: [Track]) -> [Track] {
     guard !wanted.isEmpty else { return [] }
     return all.filter { _, fields in
         let parts = fields.flatMap { $0.split { !$0.isLetter && !$0.isNumber } }.map(Array.init)
-        return wanted.allSatisfy { w in parts.contains { close(w, $0) } }
+        return wanted.allSatisfy { w in parts.contains { resembles(w, $0) } }
     }.map(\.0)
-}
-
-/// ¿Se parece lo escrito al principio de la palabra? Cuenta letras de más, de menos, cambiadas o bailadas.
-private func close(_ typed: [Character], _ word: [Character]) -> Bool {
-    let allowed = typed.count < 4 ? 0 : typed.count < 8 ? 1 : 2
-    guard word.count + allowed >= typed.count else { return false }
-    var before: [Int] = [], last = Array(0...word.count)
-    for i in 1...typed.count {
-        var row = [i]
-        for j in 1...max(1, word.count) where j <= word.count {
-            var best = min(row[j - 1] + 1, last[j] + 1, last[j - 1] + (typed[i - 1] == word[j - 1] ? 0 : 1))
-            if i > 1, j > 1, typed[i - 1] == word[j - 2], typed[i - 2] == word[j - 1] { best = min(best, before[j - 2] + 1) }
-            row.append(best)
-        }
-        before = last; last = row
-    }
-    return last.min()! <= allowed // el mínimo permite escribir solo el comienzo
 }
 
 /// Por qué columna se ordena y hacia dónde.
@@ -88,11 +70,14 @@ struct SortBar: View {
     /// Dónde empiezan los nombres y dónde acaban los tiempos, contando desde los bordes.
     var leading: CGFloat = 20
     var trailing: CGFloat = 20
+    /// Ancho de la columna «Listas»; nil si no se enseña.
+    var lists: CGFloat?
 
     var body: some View {
         HStack(spacing: 12) {
             button(.title)
             Spacer()
+            if let lists { Text("Listas").font(.callout).foregroundStyle(.secondary).frame(width: lists, alignment: .leading) }
             button(.added).frame(width: 84, alignment: .trailing)
             button(.duration).frame(width: 78, alignment: .trailing)
         }
@@ -190,12 +175,13 @@ struct LibraryScreen: View {
 
     var body: some View {
         let all = kind == .music ? library.music : library.videos
-        let list = order.sorted(matching(filter, all))
+        let list = order.sorted(matching(filter, model.inGroup(all)))
         let name = kind == .music ? "Música" : "Vídeos"
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: name, subtitle: all.isEmpty ? nil : countText(list)) {
                 FilterField(prompt: "Buscar en \(name)", text: $filter)
             }
+            GroupBar(tracks: all)
             if all.isEmpty {
                 EmptyState(symbol: kind == .music ? "music.note.list" : "film.stack",
                            title: kind == .music ? "Aún no hay música" : "Aún no hay vídeos",
@@ -272,12 +258,16 @@ struct TrackList: View {
     var body: some View { GeometryReader { g in content(g.frame(in: .global)) } }
 
     private func content(_ list: CGRect) -> some View {
-        VStack(spacing: 0) {
+        // En qué listas está cada una, sin contar la que se está viendo.
+        var homes: [String: [Library.Playlist]] = [:]
+        for p in library.playlists where p.id != playlist { for id in Set(p.items) { homes[id, default: []].append(p) } }
+        let column: CGFloat? = tracks.contains { homes[$0.id] != nil } ? min(260, max(96, list.width * 0.22)) : nil
+        return VStack(spacing: 0) {
         // 100 y 44: lo que hay en la fila antes del nombre (altavoz y carátula) y después del tiempo (icono de origen).
-        SortBar(order: order, press: press, leading: edges.left + 100, trailing: edges.right + 44).padding(.top, 8)
+        SortBar(order: order, press: press, leading: edges.left + 100, trailing: edges.right + 44, lists: column).padding(.top, 8)
         List(selection: $selection) {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { n, track in
-                TrackRow(track: track, on: player.current?.id == track.id, playing: player.playing) { model.play(track, in: tracks) }
+                TrackRow(track: track, on: player.current?.id == track.id, playing: player.playing, lists: homes[track.id] ?? [], column: column) { model.play(track, in: tracks) }
                     .background { GeometryReader { row in
                         let f = row.frame(in: .global)
                         Color.clear.onAppear { edges = Edges(f, list) }.onChange(of: f.width) { _, _ in edges = Edges(f, list) }
@@ -329,6 +319,7 @@ struct TrackList: View {
 private struct TrackRow: View {
     let track: Track
     let on: Bool, playing: Bool
+    let lists: [Library.Playlist], column: CGFloat?
     let play: () -> Void
     @State private var hover = false
 
@@ -349,11 +340,16 @@ private struct TrackRow: View {
                 }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title).fontWeight(on ? .bold : .medium).foregroundStyle(on ? AnyShapeStyle(Theme.sky) : AnyShapeStyle(.primary)).lineLimit(1)
-                let details = [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " · ")
-                if !details.isEmpty { Text(details).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+                HStack(spacing: 5) {
+                    if !track.artist.isEmpty { Text(track.artist) }
+                    if !track.artist.isEmpty, !track.album.isEmpty { Text("·") }
+                    if !track.album.isEmpty { GroupLink(track: track) }
+                }
+                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             if track.kind == .video { Image(systemName: "film").foregroundStyle(.secondary).accessibilityLabel("Vídeo") }
+            if let column { ListLinks(lists: lists).frame(width: column, alignment: .leading) }
             Text(dayText(track.added)).font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 84, alignment: .trailing).help("Fecha en que se añadió")
             Text(clockText(track.duration)).font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 78, alignment: .trailing)
             SourceIcon(source: track.source).frame(width: 20)
@@ -361,6 +357,102 @@ private struct TrackRow: View {
         .padding(.vertical, 3).padding(.horizontal, 12)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
+    }
+}
+
+/// El grupo de la canción: pulsarlo enseña todo lo de ese grupo.
+private struct GroupLink: View {
+    let track: Track
+    @EnvironmentObject private var model: AppModel
+    @State private var hover = false
+    var body: some View {
+        Button { model.show(group: track.album, like: track) } label: {
+            Text(track.album).foregroundStyle(hover ? AnyShapeStyle(Theme.sky) : AnyShapeStyle(Theme.sky.opacity(0.75))).underline(hover)
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }.help("Ver todo lo de «\(track.album)»").accessibilityLabel("Grupo \(track.album)")
+    }
+}
+
+/// Las listas en las que está una canción. Pulsar una la abre; si no caben todas, «+2».
+private struct ListLinks: View {
+    let lists: [Library.Playlist]
+    var body: some View {
+        if !lists.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array((1...min(3, lists.count)).reversed()), id: \.self) { row($0).fixedSize() }
+                row(1) // ni una entera: se corta el nombre
+            }
+            .font(.callout).lineLimit(1)
+            .help("Está en: " + lists.map(\.name).joined(separator: ", "))
+        }
+    }
+
+    private func row(_ n: Int) -> some View {
+        HStack(spacing: 10) {
+            ForEach(lists.prefix(n)) { ListLink(list: $0) }
+            if lists.count > n { Text("+\(lists.count - n)").foregroundStyle(.secondary).fixedSize() }
+        }
+    }
+}
+
+private struct ListLink: View {
+    let list: Library.Playlist
+    @EnvironmentObject private var model: AppModel
+    @State private var hover = false
+    var body: some View {
+        Button { model.search = ""; model.screen = .playlist(list.id) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "music.note.list").font(.caption)
+                Text(list.name).underline(hover)
+            }
+            .foregroundStyle(hover ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }.accessibilityLabel("Lista \(list.name)")
+    }
+}
+
+/// Los grupos de lo que se está viendo. Al elegir un mundo salen los de dentro: Dragon Ball, y al lado Z y GT.
+struct GroupBar: View {
+    let tracks: [Track]
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let all = Groups.all(in: tracks), worlds = Groups.worlds(all)
+        let world = model.group.flatMap { g in worlds.first { Groups.belongs(g, to: $0.name) } }
+        let inside = world.map { w in all.filter { Groups.belongs($0.name, to: w.name) } } ?? []
+        // Si al elegir uno no hay más dentro, siguen a la vista los demás.
+        let shown = inside.count > 1 ? inside : worlds
+        if model.group != nil || worlds.count > 1 || (worlds.count == 1 && tracks.contains { $0.album.isEmpty }) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    tag("Todos", count: nil, on: model.group == nil) { model.group = nil }
+                    ForEach(shown) { g in
+                        let on = model.group.map { Groups.key($0) == g.id } ?? false
+                        // Pulsar el elegido lo suelta.
+                        tag(g.name, count: g.count, on: on) { model.group = on ? nil : g.name }
+                            .contextMenu {
+                                Button("Cambiar nombre del grupo…") { model.sheet = .rename(g.name) { new in Task { await model.rename(group: g.name, to: new) } } }
+                            }
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func tag(_ name: String, count: Int?, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(name).fontWeight(on ? .semibold : .regular)
+                if let count { Text("\(count)").font(.caption).monospacedDigit().opacity(0.6) }
+            }
+            .font(.callout).foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(on ? AnyShapeStyle(Theme.blue.opacity(0.75)) : AnyShapeStyle(.clear), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -427,7 +519,10 @@ struct TrackMenu: View {
     var body: some View {
         if !tracks.isEmpty {
             let ids = tracks.map(\.id)
-            if tracks.count == 1 { Button("Editar…") { model.sheet = .edit(tracks[0]) } }
+            if tracks.count == 1 {
+                Button("Editar…") { model.sheet = .edit(tracks[0]) }
+                if !tracks[0].album.isEmpty { Button("Ver el grupo «\(tracks[0].album)»") { model.show(group: tracks[0].album, like: tracks[0]) } }
+            }
             Button("Reproducir a continuación") { tracks.reversed().forEach { player.playNext($0) } }
             Divider()
             Menu("Añadir a una lista") {
@@ -454,7 +549,7 @@ struct PlaylistScreen: View {
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let all = library.tracks(in: playlist)
-            let found = matching(filter, all)
+            let found = matching(filter, model.inGroup(all))
             let list = order?.sorted(found) ?? found
             VStack(alignment: .leading, spacing: 10) {
                 ScreenHeader(title: playlist.name, subtitle: countText(list), rename: { model.rename(playlist) }, cover: all) {
@@ -463,11 +558,12 @@ struct PlaylistScreen: View {
                         PlaylistMenu(playlist: playlist)
                     } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Más")
                 }
+                GroupBar(tracks: all)
                 if all.isEmpty {
                     EmptyState(symbol: "music.note.list", title: "Lista vacía",
                                text: "Ve a Música o a Vídeos y arrastra lo que quieras hasta el nombre de la lista, a la izquierda.")
                 } else if list.isEmpty { NothingFound(text: filter) } else {
-                    TrackList(tracks: list, playlist: id, movable: order == nil && filter.isEmpty, order: order) {
+                    TrackList(tracks: list, playlist: id, movable: order == nil && filter.isEmpty && model.group == nil, order: order) {
                         // Primer clic ordena, el segundo da la vuelta y el tercero deja el orden puesto a mano.
                         order = SortOrder.cycle(order, $0)
                     }
