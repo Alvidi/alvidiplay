@@ -197,6 +197,43 @@ enum DragTest {
             check(model.library.playlists.last?.name == "videogames", "el nombre escrito se guarda entero: \(model.library.playlists.last?.name ?? "")")
         } else { check(false, "no se abre la hoja del nombre") }
         model.sheet = nil
+        // Borrar pregunta antes y no toca nada hasta que se dice que sí.
+        model.screen = .music
+        await pause(0.8)
+        if let table = all(host).compactMap({ $0 as? NSTableView }).first {
+            let count = model.library.tracks.count
+            window.makeFirstResponder(table)
+            let r = table.rect(ofRow: 1), spot = table.convert(NSPoint(x: r.midX, y: r.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+                let e = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                if type == .leftMouseUp { NSApp.postEvent(e, atStart: false) } else { NSApp.sendEvent(e) }
+            }
+            await pause(0.5)
+            let back = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                        context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)!
+            window.sendEvent(back)
+            await pause(0.6)
+            check(model.trashing.count == 1 && model.library.tracks.count == count && window.attachedSheet != nil, "la tecla de borrar pregunta antes: fila \(Array(table.selectedRowIndexes)), \(model.trashing.count) por borrar, aviso \(window.attachedSheet != nil)")
+            model.trashing = []
+            await pause(0.6)
+        } else { check(false, "no hay tabla para probar el borrado") }
+        // Flechas y espacio.
+        if let song = model.library.music.first(where: { $0.duration > 60 }) {
+            model.play(song, in: model.library.music)
+            model.player.seek(to: 30); await pause(0.5)
+            func key(_ code: UInt16) {
+                let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code)!
+                NSApp.sendEvent(e)
+            }
+            window.makeFirstResponder(nil)
+            key(124); await pause(0.3); let ahead = model.player.clock.time
+            key(123); key(123); await pause(0.3); let back = model.player.clock.time
+            key(49); await pause(0.2)
+            check(abs(ahead - 40.8) < 1.5 && abs(back - 21.1) < 1.5 && !model.player.playing, "flechas y espacio: \(Int(ahead)) s, \(Int(back)) s")
+            model.player.stop()
+        }
         // Subir y bajar listas: de la primera a la última y vuelta, moviendo el ratón poco a poco.
         func names() -> [String] { model.library.playlists.map(\.name) }
         model.library.addPlaylist("Tercera")

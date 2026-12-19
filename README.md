@@ -10,13 +10,15 @@ Reproductor de música y vídeo **nativo para Mac** y **en local**. Descarga des
 
 1. Abre `AlvidiPlay.app`. La primera vez pregunta dónde quieres tu carpeta; dentro crea `Música` y `Vídeo`.
 2. En **Descargar**, instala el descargador (yt-dlp) con su botón. Solo hace falta una vez.
-3. Pega enlaces y elige: solo sonido (lo normal), vídeo + sonido o vídeo sin sonido.
+3. Pega enlaces y elige: solo sonido (lo normal), vídeo + sonido o vídeo sin sonido. En los vídeos, también la calidad: de 720p a 4K.
 
 También puedes meter tus archivos en esas carpetas desde el Finder: aparecen solos.
 
 - **Reproducir**: un clic selecciona y doble clic reproduce. Botón derecho para editar, reproducir a continuación o añadir a una lista.
 - **Listas**: arrastra canciones o vídeos hasta el nombre de la lista. Con el + creas una nueva. Arrastra una lista arriba o abajo para cambiarla de sitio. Tecla de borrar: quita de la lista, no borra el archivo. Doble clic en la lista, o el lápiz, cambia el nombre.
-- **Editar**: canción, grupo, álbum y carátula. El archivo pasa a llamarse «Grupo - Canción».
+- **Editar**: canción, grupo, álbum y carátula. El archivo pasa a llamarse «Canción - Grupo - Álbum».
+- **Borrar**: botón derecho, o la tecla de borrar en Música. Pregunta antes, y el archivo va a la Papelera.
+- **Teclado**: espacio pausa y sigue; ← y → atrasan o adelantan 10 segundos; ⌘← y ⌘→ cambian de canción.
 - **Buscar**: a la izquierda busca en todo; arriba, solo en la pantalla o lista que estés viendo (⌘F). Vale cualquier trozo de canción, grupo, álbum o archivo, sin importar acentos ni signos («acdc» encuentra AC/DC). Si te equivocas en una letra, también lo encuentra. Esc limpia el buscador.
 - **Igualar volumen** (en Opciones): todas suenan igual de fuertes, sin tocar los archivos.
 - **Ordenar**: pulsa Nombre, Fecha o Duración; otra vez para darle la vuelta. En las listas, un tercer clic recupera el que pusiste a mano.
@@ -31,7 +33,7 @@ También puedes meter tus archivos en esas carpetas desde el Finder: aparecen so
 ## Por dentro
 
 - **YouTube**: yt-dlp, en `~/Library/Application Support/AlvidiPlay`. Se baja de su GitHub oficial y se comprueba su huella SHA-256. Necesita Node 20 o Deno en el Mac.
-- **Sin ffmpeg**: se piden formatos que el Mac ya entiende (H.264 y AAC, hasta 1080p) y macOS une vídeo y sonido sin recomprimir.
+- **Sin ffmpeg**: se piden formatos que el Mac ya entiende (H.264 hasta 1080p; AV1 para 1440p y 4K, solo si el chip lo lee: M3 o posterior) y macOS une vídeo y sonido sin recomprimir.
 - **Cuando YouTube cambia**: la app lo reconoce por el error, busca versión nueva y ofrece actualizar. Si aún no hay arreglo, prepara un informe para copiarlo a un asistente.
 - **Liquid Glass**: el de Apple pide macOS 26 y sus herramientas. Hasta entonces se usa un cristal propio parecido (`Theme.swift`).
 - **Datos**: título, grupo, álbum y carátula van dentro de cada archivo (los mp3, wav y flac no se reescriben: se recuerdan aparte). Listas, fechas e historial están en la carpeta oculta `.alvidiplay`, junto a la música.

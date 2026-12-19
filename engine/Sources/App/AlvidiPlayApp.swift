@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published var sheet: Sheet?
     @Published var fullScreen = false
     @Published var deleting: Library.Playlist?
+    /// Lo que se va a borrar, a la espera de que el usuario diga que sí.
+    @Published var trashing: [Track] = []
     /// Cambia cada vez que se pulsa ⌘F.
     @Published var findPressed = 0
 
@@ -53,13 +55,14 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated { self?.fullScreen = on }
             })
         }
-        // La barra espaciadora pausa y sigue, salvo cuando se está escribiendo.
+        // Espacio pausa y sigue; las flechas atrasan o adelantan 10 segundos. Nada de esto mientras se escribe.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 49, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+            guard [49, 123, 124].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, event.window?.attachedSheet == nil, event.window?.sheetParent == nil,
                   !(event.window?.firstResponder is NSTextView) else { return event }
             return MainActor.assumeIsolated {
                 guard let self, self.player.current != nil else { return event }
-                self.player.toggle()
+                if event.keyCode == 49 { if !event.isARepeat { self.player.toggle() } }
+                else { self.player.skip(event.keyCode == 124 ? 10 : -10) }
                 return nil
             }
         }
@@ -135,6 +138,8 @@ struct AlvidiPlayApp: App {
                 Button("Reproducir o pausar") { model.player.toggle() }.keyboardShortcut("p")
                 Button("Siguiente") { model.player.next() }.keyboardShortcut(.rightArrow)
                 Button("Anterior") { model.player.previous() }.keyboardShortcut(.leftArrow)
+                Button("Adelantar 10 segundos (→)") { model.player.skip(10) }
+                Button("Atrasar 10 segundos (←)") { model.player.skip(-10) }
                 Divider()
                 Button("Editar lo que suena…") { if let t = model.player.current { model.sheet = .edit(t) } }.keyboardShortcut("i")
                 Divider()

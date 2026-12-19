@@ -303,8 +303,9 @@ struct TrackList: View {
         } primaryAction: { ids in
             if let track = tracks.first(where: { ids.contains($0.id) }) { model.play(track, in: tracks) }
         }
-        // En una lista, la tecla de borrar las saca de ella; los archivos no se tocan.
-        .onDeleteCommand(perform: playlist == nil ? nil : {
+        // En una lista, la tecla de borrar las saca de ella sin tocar los archivos. En la biblioteca los borra, preguntando antes.
+        .onDeleteCommand(perform: selection.isEmpty ? nil : {
+            if playlist == nil { model.trashing = tracks.filter { selection.contains($0.id) } }
             if let playlist { library.update(playlist) { $0.items.removeAll(where: selection.contains) } }
         })
         }
@@ -437,7 +438,7 @@ struct TrackMenu: View {
             if let playlist { Button("Quitar de esta lista") { library.update(playlist) { $0.items.removeAll { ids.contains($0) } } } }
             Divider()
             Button("Enseñar en el Finder") { NSWorkspace.shared.activateFileViewerSelecting(tracks.map(\.url)) }
-            Button("Mover a la papelera", role: .destructive) { tracks.forEach(model.trash) }
+            Button("Borrar…", role: .destructive) { model.trashing = tracks }
         }
     }
 }

@@ -107,6 +107,11 @@ final class Player: ObservableObject {
         publishInfo()
     }
 
+    func skip(_ seconds: Double) {
+        guard current != nil, clock.duration > 0 else { return }
+        seek(to: min(max(clock.time + seconds, 0), max(0, clock.duration - 0.5)))
+    }
+
     func playNext(_ track: Track) {
         guard current != nil else { play(track, in: [track]); return }
         queue.insert(track, at: index + 1)

@@ -1,6 +1,7 @@
 #if os(macOS)
 import Combine
 import Foundation
+import VideoToolbox
 
 /// Por qué ha fallado una descarga, en palabras que sirvan de algo.
 enum DownloadProblem: Equatable, Sendable, Codable {
@@ -39,6 +40,8 @@ struct DownloadJob: Identifiable, Codable {
     var id = UUID()
     var video: String
     var mode: DownloadMode
+    /// Tope de resolución (2160 es 4K). Las descargas antiguas no lo llevan.
+    var quality: Int?
     var date = Date()
     var title: String
     var progress: Double = 0
@@ -86,11 +89,11 @@ final class Downloader: ObservableObject {
     }
 
     @discardableResult
-    func add(_ text: String, mode: DownloadMode) -> Int {
+    func add(_ text: String, mode: DownloadMode, quality: Int = 1080) -> Int {
         loadHistory()
         let ids = YouTubeLink.ids(in: text)
         // La lista va de la más nueva a la más vieja y la cola empieza por abajo: así bajan en el orden en que se pegan.
-        jobs.insert(contentsOf: ids.reversed().map { DownloadJob(video: $0, mode: mode, title: "youtu.be/\($0)") }, at: 0)
+        jobs.insert(contentsOf: ids.reversed().map { DownloadJob(video: $0, mode: mode, quality: mode == .audio ? nil : quality, title: "youtu.be/\($0)") }, at: 0)
         saveHistory()
         pump()
         return ids.count
@@ -99,7 +102,7 @@ final class Downloader: ObservableObject {
     func retry(_ id: UUID) {
         guard let job = jobs.first(where: { $0.id == id }), !job.active else { return }
         jobs.removeAll { $0.id == id }
-        var again = DownloadJob(video: job.video, mode: job.mode, title: job.title)
+        var again = DownloadJob(video: job.video, mode: job.mode, quality: job.quality, title: job.title)
         again.progress = 0
         jobs.insert(again, at: 0)
         pump()
@@ -206,9 +209,14 @@ final class Downloader: ObservableObject {
         jobs.first { $0.id == id }.map { $0.state == .cancelled } ?? true
     }
 
-    /// Formatos que macOS reproduce sin convertir: H.264 + AAC. El primero es el bueno; el segundo, por si no lo hay.
+    static let qualities = [(720, "720p"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")]
+
+    /// YouTube solo da H.264 hasta 1080p. Por encima hay AV1, que macOS reproduce si el chip lo trae (M3 y posteriores).
+    nonisolated static let readsAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+
+    /// Formatos que macOS reproduce sin convertir: H.264 o AV1, con AAC. El primero es el bueno; el segundo, por si no lo hay.
     nonisolated static func formats(_ mode: DownloadMode) -> [String] {
-        let video = "bestvideo[vcodec^=avc1][ext=mp4][protocol^=http]", audio = "bestaudio[ext=m4a][protocol^=http]"
+        let video = "bestvideo[vcodec~='^(avc1\(readsAV1 ? "|av01" : ""))'][ext=mp4][protocol^=http]", audio = "bestaudio[ext=m4a][protocol^=http]"
         let whole = "best[ext=mp4][protocol^=http]"
         switch mode {
         case .audio: return [audio, whole]
@@ -217,12 +225,14 @@ final class Downloader: ObservableObject {
         }
     }
 
-    nonisolated static func arguments(video: String, format: String, folder: URL) -> [String] {
+    nonisolated static func arguments(video: String, format: String, quality: Int?, folder: URL) -> [String] {
         var a = ["--ignore-config", "--no-quiet", "--no-playlist", "--newline", "--progress", "--encoding", "utf-8", "--fixup", "never",
                  "--no-mtime", "--write-info-json", "--write-thumbnail", "--socket-timeout", "20",
                  "--print", "before_dl:ALVIDI-TITULO|%(title)s",
                  "--progress-template", "download:ALVIDI-AVANCE|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s",
                  "-f", format, "-P", folder.path, "-o", "%(format_id)s.%(ext)s"]
+        // La mejor resolución sin pasarse del tope; a igual resolución, H.264, que se ve en cualquier aparato.
+        if let quality { a += ["-S", "res:\(quality),fps,vcodec:h264"] }
         if let js = DownloadTool.javaScriptRuntime() { a += ["--js-runtimes", js] }
         return a + ["--", YouTubeLink.page(video)]
     }
@@ -243,7 +253,7 @@ final class Downloader: ObservableObject {
                 let meter = ProgressMeter(parts: parts)
                 let run = CommandRunner()
                 runner = run
-                result = try await run.run(tool.binary, Self.arguments(video: job.video, format: format, folder: temp)) { [weak self] line in
+                result = try await run.run(tool.binary, Self.arguments(video: job.video, format: format, quality: job.mode == .audio ? nil : job.quality ?? 1080, folder: temp)) { [weak self] line in
                     let title = line.hasPrefix("ALVIDI-TITULO|") ? String(line.dropFirst(14)) : nil
                     let news = meter.read(line)
                     guard title != nil || news != nil else { return }

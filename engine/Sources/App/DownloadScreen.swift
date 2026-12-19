@@ -6,6 +6,7 @@ struct DownloadScreen: View {
     @State private var text = ""
     @State private var mode: DownloadMode = .audio
     @State private var hint: String?
+    @AppStorage("calidadVideo") private var quality = 2160
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -24,6 +25,12 @@ struct DownloadScreen: View {
                         ForEach(DownloadMode.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+                    if mode != .audio {
+                        Picker("Calidad", selection: $quality) {
+                            ForEach(Downloader.qualities.filter { $0.0 <= 1080 || Downloader.readsAV1 }, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .fixedSize().help("Si el vídeo no llega a esa calidad, baja la mejor que tenga")
+                    }
                     Spacer()
                     Button(action: add) { Label("Descargar", systemImage: "arrow.down") }
                         .buttonStyle(.borderedProminent).controlSize(.large)
@@ -54,7 +61,7 @@ struct DownloadScreen: View {
 
     private func add() {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        if downloader.add(text, mode: mode) > 0 { text = ""; hint = nil }
+        if downloader.add(text, mode: mode, quality: quality) > 0 { text = ""; hint = nil }
         else { hint = "No veo ningún vídeo de YouTube ahí. Las listas enteras todavía no se pueden: pega los vídeos de uno en uno." }
     }
 }

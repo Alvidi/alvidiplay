@@ -33,6 +33,12 @@ struct RootView: View {
                 library.removePlaylist(list.id)
             }
         } message: { _ in Text("Las canciones no se borran, solo la lista.") }
+        .confirmationDialog(model.trashing.count == 1 ? "¿Borrar «\(model.trashing[0].title)»?" : "¿Borrar \(model.trashing.count) elementos?",
+                            isPresented: Binding(get: { !model.trashing.isEmpty }, set: { if !$0 { model.trashing = [] } }), presenting: model.trashing) { tracks in
+            Button("Borrar", role: .destructive) { tracks.forEach(model.trash) }
+        } message: { tracks in
+            Text("Se va de AlvidiPlay y \(tracks.count == 1 ? "el archivo pasa" : "los archivos pasan") a la Papelera del Mac.")
+        }
         .onChange(of: library.saveError) { _, error in if let error { model.alert = "No he podido guardar tus listas: \(error)"; library.saveError = nil } }
         .task {
             // Mientras la app está abierta, mira cada hora si toca la revisión diaria del descargador.
