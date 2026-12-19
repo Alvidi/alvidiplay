@@ -140,13 +140,8 @@ struct ScreenHeader<Actions: View>: View {
     /// En las listas, su portada.
     var cover: [Track]?
     @ViewBuilder var actions: Actions
-    @EnvironmentObject private var model: AppModel
     var body: some View {
         HStack(spacing: 10) {
-            // Solo sale cuando hay a dónde volver.
-            if model.canGoBack {
-                IconButton(symbol: "chevron.left", label: "Atrás", size: 18) { model.back() }.padding(.leading, -8)
-            }
             if let cover {
                 Mosaic(tracks: cover).frame(width: 84, height: 84).shadow(color: .black.opacity(0.35), radius: 12, y: 5).padding(.trailing, 6).allowsHitTesting(false)
             }

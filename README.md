@@ -20,7 +20,7 @@ También puedes meter tus archivos en esas carpetas desde el Finder: aparecen so
 - **Grupos**: etiquetas para juntar lo del mismo mundo. Al escribir uno recomienda los que ya tienes y se parecen. Pulsa el grupo de una canción para ver solo lo suyo: con la X de arriba vuelves a verlo todo. Botón derecho en la canción: cambia el nombre del grupo en todos sus archivos.
 - **Columna «Listas»**: en qué listas está cada canción. Pulsa una para abrirla.
 - **Borrar**: botón derecho, o la tecla de borrar en Música. Pregunta antes, y el archivo va a la Papelera.
-- **Atrás y adelante**: la flecha junto al título, deslizar con dos dedos, ⌘[ y ⌘], o los botones laterales del ratón.
+- **Atrás y adelante**: deslizar con dos dedos, ⌘[ y ⌘], o los botones laterales del ratón.
 - **Fundido entre canciones** (en Opciones): de 1 a 12 segundos. Solo entre canciones, no con vídeos.
 - **Teclado**: espacio pausa y sigue; ← y → atrasan o adelantan 10 segundos; ⌘← y ⌘→ cambian de canción.
 - **Buscar**: a la izquierda busca en todo; arriba, solo en la pantalla o lista que estés viendo (⌘F). Vale cualquier trozo de canción, artista, grupo o archivo, sin importar acentos ni signos («acdc» encuentra AC/DC). Si te equivocas en una letra, también lo encuentra. Esc limpia el buscador.
