@@ -17,9 +17,11 @@ También puedes meter tus archivos en esas carpetas desde el Finder: aparecen so
 - **Reproducir**: un clic selecciona y doble clic reproduce. Botón derecho para editar, reproducir a continuación o añadir a una lista.
 - **Listas**: arrastra canciones o vídeos hasta el nombre de la lista. Con el + creas una nueva. Arrastra una lista arriba o abajo para cambiarla de sitio. Tecla de borrar: quita de la lista, no borra el archivo. Doble clic en la lista, o el lápiz, cambia el nombre.
 - **Editar**: grupo, canción, artista y carátula. El archivo pasa a llamarse «Canción - Artista - Grupo».
-- **Grupos**: etiquetas para juntar lo del mismo mundo. Al escribir uno recomienda los que ya tienes y se parecen. Pulsa un grupo, arriba o en la propia canción, para ver solo lo suyo: «Dragon Ball» enseña también Z y GT. Botón derecho en un grupo de arriba: cambia su nombre en todos sus archivos.
+- **Grupos**: etiquetas para juntar lo del mismo mundo. Al escribir uno recomienda los que ya tienes y se parecen. Pulsa el grupo de una canción para ver solo lo suyo: con la X de arriba vuelves a verlo todo. Botón derecho en la canción: cambia el nombre del grupo en todos sus archivos.
 - **Columna «Listas»**: en qué listas está cada canción. Pulsa una para abrirla.
 - **Borrar**: botón derecho, o la tecla de borrar en Música. Pregunta antes, y el archivo va a la Papelera.
+- **Atrás y adelante**: la flecha junto al título, deslizar con dos dedos, ⌘[ y ⌘], o los botones laterales del ratón.
+- **Fundido entre canciones** (en Opciones): de 1 a 12 segundos. Solo entre canciones, no con vídeos.
 - **Teclado**: espacio pausa y sigue; ← y → atrasan o adelantan 10 segundos; ⌘← y ⌘→ cambian de canción.
 - **Buscar**: a la izquierda busca en todo; arriba, solo en la pantalla o lista que estés viendo (⌘F). Vale cualquier trozo de canción, artista, grupo o archivo, sin importar acentos ni signos («acdc» encuentra AC/DC). Si te equivocas en una letra, también lo encuentra. Esc limpia el buscador.
 - **Igualar volumen** (en Opciones): todas suenan igual de fuertes, sin tocar los archivos.

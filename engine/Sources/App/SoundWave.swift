@@ -29,13 +29,13 @@ private struct WaveLayers: NSViewRepresentable {
     let av: AVPlayer
 
     func makeNSView(context: Context) -> WaveView { WaveView(av) }
-    func updateNSView(_ view: WaveView, context: Context) { view.sound = shape; view.moving = moving }
+    func updateNSView(_ view: WaveView, context: Context) { view.av = av; view.sound = shape; view.moving = moving }
     static func dismantleNSView(_ view: WaveView, coordinator: ()) { view.moving = false }
 
     final class WaveView: NSView {
         var sound: SoundShape? { didSet { if sound != nil { draw() } } }
         var moving = false { didSet { if moving != oldValue { run() } } }
-        private let av: AVPlayer
+        var av: AVPlayer
         private let fills = (0..<3).map { _ in CAShapeLayer() }
         private let edges = (0..<3).map { _ in CAShapeLayer() }
         private var timer: Timer?

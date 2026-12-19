@@ -173,6 +173,8 @@ struct OptionsScreen: View {
     @EnvironmentObject private var tool: DownloadTool
     @EnvironmentObject private var loudness: LoudnessStore
     @State private var checking = false
+    @AppStorage("fundido") private var fadeOn = false
+    @AppStorage("segundosFundido") private var fadeLength = 6.0
 
     var body: some View {
         ScrollView {
@@ -185,6 +187,14 @@ struct OptionsScreen: View {
                 box("Igualar volumen", "speaker.wave.2.fill", loudness.on && loudness.pending > 0
                     ? "Midiendo \(loudness.pending) más…" : "Todas suenan igual de fuertes. No cambia tus archivos.") {
                     Toggle("Igualar volumen", isOn: $loudness.on).toggleStyle(.switch).labelsHidden()
+                }
+                box("Fundido entre canciones", "wave.3.forward", fadeOn
+                    ? "La que acaba se va apagando mientras entra la siguiente." : "Cada canción termina antes de que empiece la otra.") {
+                    if fadeOn {
+                        Slider(value: $fadeLength, in: 1...12, step: 1) { Text("Duración del fundido") }.labelsHidden().frame(width: 130)
+                        Text("\(Int(fadeLength)) s").monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                    }
+                    Toggle("Fundido entre canciones", isOn: $fadeOn).toggleStyle(.switch).labelsHidden()
                 }
                 if tool.status == .ready {
                     box("Descargador de YouTube", "arrow.down.circle.fill",

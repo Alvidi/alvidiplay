@@ -269,6 +269,6 @@ private struct VideoSurface: NSViewRepresentable {
         v.allowsPictureInPicturePlayback = true
         return v
     }
-    func updateNSView(_ view: AVPlayerView, context: Context) {}
+    func updateNSView(_ view: AVPlayerView, context: Context) { if view.player !== player { view.player = player } }
     static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) { view.player = nil }
 }

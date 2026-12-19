@@ -17,7 +17,9 @@ final class PlaybackClock: ObservableObject {
 final class Player: ObservableObject {
     enum Repeat: Int { case off, all, one }
 
-    let av = AVPlayer()
+    /// El que suena. Hay dos para poder fundir una canción con la siguiente: al fundir se cambian los papeles.
+    @Published private(set) var av = AVPlayer()
+    private var spare = AVPlayer()
     let clock = PlaybackClock()
 
     @Published private(set) var queue: [Track] = []
@@ -29,9 +31,16 @@ final class Player: ObservableObject {
     /// Cuánto subir o bajar cada canción para que todas suenen igual de fuertes; nil si aún no se sabe.
     var gainFor: (Track) -> Float? = { _ in 1 }
     private(set) var gain: Float = 1
+    /// Segundos que se mezclan el final de una canción y el principio de la siguiente; 0, sin fundido.
+    var fadeSeconds: () -> Double = { 0 }
+    private struct Fade { let started = Date(), seconds: Double, oldGain: Float }
+    private var fade: Fade?
+    var fading: Bool { fade != nil }
+    /// Cómo de alto suena la que se va (para las pruebas).
+    var fadingVolume: Float { spare.volume }
 
     private var original: [Track] = []
-    private var timeObserver: Any?
+    private var timeObservers: [Any] = []
     private var tokens: [NSObjectProtocol] = []
     private var failures = 0
     private var cover: (key: Track, art: MPMediaItemArtwork)?
@@ -40,8 +49,14 @@ final class Player: ObservableObject {
     var upNext: [Track] { Array(queue.dropFirst(index + 1)) }
 
     init(remote: Bool = true) {
-        timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { if t.isNumeric { self?.clock.time = t.seconds } }
+        for one in [av, spare] {
+            timeObservers.append(one.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self, weak one] t in
+                MainActor.assumeIsolated {
+                    guard let self, t.isNumeric, one === self.av else { return }
+                    self.clock.time = t.seconds
+                    self.fadeIfNear()
+                }
+            })
         }
         let center = NotificationCenter.default
         tokens.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in
@@ -82,7 +97,7 @@ final class Player: ObservableObject {
         playing ? pause() : resume()
     }
 
-    func pause() { av.pause(); playing = false; publishInfo() }
+    func pause() { endFade(); av.pause(); playing = false; publishInfo() }
     func resume() {
         guard current != nil else { return }
         if clock.duration > 0, clock.time >= clock.duration - 0.2 { seek(to: 0) }
@@ -102,6 +117,7 @@ final class Player: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        endFade()
         clock.time = seconds
         av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         publishInfo()
@@ -150,6 +166,7 @@ final class Player: ObservableObject {
     }
 
     func stop() {
+        endFade()
         av.replaceCurrentItem(with: nil)
         queue = []; original = []; index = 0; playing = false
         clock.time = 0; clock.duration = 0
@@ -159,6 +176,7 @@ final class Player: ObservableObject {
     // MARK: Por dentro
 
     private func load(autoplay: Bool) {
+        endFade()
         guard let track = current else { return }
         clock.time = 0
         clock.duration = track.duration
@@ -184,7 +202,56 @@ final class Player: ObservableObject {
         }
     }
 
-    private func setVolume() { av.volume = volume * min(gain, 1) }
+    private func setVolume() {
+        guard let fade else { av.volume = volume * min(gain, 1); return }
+        // Coseno y seno: la suma de las dos suena igual de fuerte todo el rato, sin bache en medio.
+        let x = Float(min(1, Date().timeIntervalSince(fade.started) / fade.seconds)) * .pi / 2
+        av.volume = volume * min(gain, 1) * sin(x)
+        spare.volume = volume * min(fade.oldGain, 1) * cos(x)
+    }
+
+    // MARK: Fundido
+
+    /// Al acercarse el final, arranca la siguiente en el otro reproductor. Solo entre canciones: un vídeo no se mezcla.
+    private func fadeIfNear() {
+        let wanted = fadeSeconds()
+        guard wanted > 0, fade == nil, playing, repeatMode != .one, queue.count > 1, let now = current, now.kind == .music, clock.duration > 0 else { return }
+        let following = index + 1 < queue.count ? index + 1 : repeatMode == .all ? 0 : nil
+        guard let following else { return }
+        let new = queue[following], left = clock.duration - clock.time
+        // En las cortas, como mucho un tercio de la canción.
+        guard new.kind == .music, left > 0.5, left <= min(wanted, clock.duration / 3, new.duration / 3),
+              FileManager.default.fileExists(atPath: new.url.path) else { return }
+        failures = 0
+        let old = gain
+        index = following
+        swap(&av, &spare)
+        av.volume = 0
+        av.replaceCurrentItem(with: AVPlayerItem(url: new.url))
+        clock.time = 0
+        clock.duration = new.duration
+        gain = 1
+        fade = Fade(seconds: left, oldGain: old)
+        updateGain()
+        av.play()
+        publishInfo()
+        Task { [weak self] in
+            while let self, let fade = self.fade {
+                self.setVolume()
+                if Date().timeIntervalSince(fade.started) >= fade.seconds { self.endFade() }
+                try? await Task.sleep(nanoseconds: 30_000_000)
+            }
+        }
+    }
+
+    /// Deja sonando solo la nueva, a su volumen.
+    private func endFade() {
+        guard fade != nil else { return }
+        fade = nil
+        spare.pause()
+        spare.replaceCurrentItem(with: nil)
+        setVolume()
+    }
 
     private func finished() {
         if repeatMode == .one { seek(to: 0); av.play() } else { next() }

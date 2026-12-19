@@ -139,7 +139,7 @@ enum SelfTest {
         down.rest = 0.2; down.longRest = 0.2; down.cooldowns = [1.5]
         down.add("youtu.be/freno000000", mode: .audio)
         check(await wait { down.pausedUntil != nil && down.jobs.first?.state == .waiting }, "si YouTube frena, la cola espera sin perder la descarga")
-        check(await wait { if case .failed(.blocked) = down.jobs.first?.state { return true } else { return false } }, "reintenta sola y, si sigue frenado, lo dice")
+        check(await wait { if case .failed(.blocked) = down.jobs.first?.state { return true } else { return false } }, "reintenta sola y, si sigue frenado, lo dice: \(down.jobs.first.map { "\($0.state) \($0.log)" } ?? "") pausa \(String(describing: down.pausedUntil))")
         let again = Downloader(library: library, tool: DownloadTool(binary: fake))
         check(await wait { again.jobs.count == down.jobs.count && again.jobs.first?.video == "freno000000" }, "el historial sigue ahí al volver a abrir")
 
@@ -287,6 +287,27 @@ enum SelfTest {
         player.stop()
     }
 
+    private static func crossfade(_ songs: [Track]) async {
+        let player = Player(remote: false)
+        // Fundido: la siguiente entra antes de que acabe la otra y, al terminar, queda sola a su volumen.
+        if songs.count >= 2 {
+            player.volume = 0.01; player.fadeSeconds = { 3 }
+            player.play(songs[0], in: songs)
+            let before = player.av
+            check(await wait(10) { player.fading }, "empieza el fundido")
+            check(player.index == 1 && player.av !== before && before.rate > 0 && player.clock.time < 1, "suenan las dos a la vez")
+            var loudest: Float = 0, lowest: Float = 1
+            while player.fading { let v = hypot(player.av.volume, player.fadingVolume); loudest = max(loudest, v); lowest = min(lowest, v); try? await Task.sleep(nanoseconds: 50_000_000) }
+            check(loudest < 0.0106 && lowest > 0.0094, "sin baches de volumen \(lowest) \(loudest)")
+            check(player.av.volume == 0.01 && before.currentItem == nil && player.playing && player.index == 1, "queda sola la nueva")
+            player.play(songs[0], in: songs)
+            check(await wait(10) { player.fading }, "otro fundido")
+            player.pause()
+            check(!player.fading && player.av.rate == 0 && player.av.volume == 0.01, "pausar a mitad no deja nada sonando")
+            player.fadeSeconds = { 0 }; player.volume = 0; player.stop()
+        } else { check(false, "faltan canciones para el fundido") }
+    }
+
     /// Un tono de 1 kHz a tope en los dos lados mide 0 LUFS según la norma, así que los demás se saben de antemano.
     private static func loudness(_ box: URL) async throws {
         let root = box.appendingPathComponent("Volumen"), music = root.appendingPathComponent("Música")
@@ -308,6 +329,7 @@ enum SelfTest {
         check(abs(gain("fuerte") + 10) < 0.2, "baja la fuerte \(gain("fuerte"))")
         check(abs(gain("floja") - 8) < 0.2, "sube la floja \(gain("floja"))")
         check(abs(gain("floja con golpe") - 4.5) < 0.2, "no la sube tanto si fuera a saturar \(gain("floja con golpe"))")
+        await crossfade(library.music)
         guard let quiet = library.tracks.first(where: { $0.title == "floja" }), let loud = library.tracks.first(where: { $0.title == "fuerte" }), let g = store.gain(quiet) else { return }
         let after = await Loudness.measure(quiet.url, gain: g)
         check(abs((after?.lufs ?? 0) - Loudness.target) < 0.2, "queda en \(after?.lufs ?? 0) LUFS")

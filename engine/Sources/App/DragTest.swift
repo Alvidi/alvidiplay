@@ -235,6 +235,16 @@ enum DragTest {
             check(abs(ahead - 40.8) < 1.5 && abs(back - 21.1) < 1.5 && !model.player.playing, "flechas y espacio: \(Int(ahead)) s, \(Int(back)) s")
             model.player.stop()
         }
+        // Atrás y adelante.
+        model.screen = .music; model.search = ""
+        if let song = model.library.music.first {
+            model.show(group: "Arcane", like: song); model.screen = .videos
+            model.back(); let one = model.group; model.back(); let two = model.group
+            model.forward(); let three = model.group
+            model.search = "x"; model.back()
+            check(one == "Arcane" && two == nil && three == "Arcane" && model.search == "" && model.group == "Arcane" && model.screen == .music && model.canGoForward, "atrás y adelante")
+            model.group = nil
+        }
         // Subir y bajar listas: de la primera a la última y vuelta, moviendo el ratón poco a poco.
         func names() -> [String] { model.library.playlists.map(\.name) }
         model.library.addPlaylist("Tercera")

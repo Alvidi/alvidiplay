@@ -16,9 +16,20 @@ final class AppModel: ObservableObject {
         }
     }
 
-    @Published var screen: Screen = .music { didSet { if screen != oldValue { group = nil } } }
+    /// Qué se está viendo: una pantalla y, dentro, quizá solo un grupo.
+    struct Place: Equatable { var screen = Screen.music; var group: String? }
+    @Published private var place = Place()
+    @Published private var past: [Place] = []
+    @Published private var future: [Place] = []
+    var screen: Screen {
+        get { place.screen }
+        set { go(Place(screen: newValue)) }
+    }
     /// El grupo que se está mirando; nil, todos.
-    @Published var group: String?
+    var group: String? {
+        get { place.group }
+        set { go(Place(screen: screen, group: newValue)) }
+    }
     @Published var nowPlayingOpen = false
     @Published var search = ""
     @Published var alert: String?
@@ -36,6 +47,8 @@ final class AppModel: ObservableObject {
     let downloader: Downloader
     let loudness: LoudnessStore
     private var keys: Any?
+    private var gestures: Any?
+    private var slide = CGSize.zero, slid = false
     private var windowTokens: [NSObjectProtocol] = []
 
     init() {
@@ -57,6 +70,14 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated { self?.fullScreen = on }
             })
         }
+        player.fadeSeconds = {
+            let d = UserDefaults.standard
+            return d.bool(forKey: "fundido") ? d.object(forKey: "segundosFundido") as? Double ?? 6 : 0
+        }
+        // Atrás y adelante deslizando dos dedos, o con los botones laterales del ratón, como en Safari y en el Finder.
+        gestures = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.gesture(event) ?? false } ? nil : event
+        }
         // Espacio pausa y sigue; las flechas atrasan o adelantan 10 segundos. Nada de esto mientras se escribe.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard [49, 123, 124].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, event.window?.attachedSheet == nil, event.window?.sheetParent == nil,
@@ -67,6 +88,72 @@ final class AppModel: ObservableObject {
                 else { self.player.skip(event.keyCode == 124 ? 10 : -10) }
                 return nil
             }
+        }
+    }
+
+    // MARK: Atrás y adelante
+
+    private func go(_ new: Place) {
+        guard new != place else { return }
+        past.append(place); future = []
+        if past.count > 100 { past.removeFirst() }
+        place = new
+    }
+
+    /// Una lista borrada ya no es un sitio al que volver.
+    private func exists(_ p: Place) -> Bool {
+        if case .playlist(let id) = p.screen { return library.playlists.contains { $0.id == id } }
+        return true
+    }
+    var canGoBack: Bool { !search.isEmpty || past.contains { exists($0) && $0 != place } }
+    var canGoForward: Bool { future.contains { exists($0) && $0 != place } }
+
+    func back() {
+        // Primero se cierra lo que está encima: lo que suena o los resultados de buscar.
+        if nowPlayingOpen { nowPlayingOpen = false; return }
+        if !search.isEmpty { search = ""; return }
+        guard canGoBack else { return }
+        while let last = past.popLast() {
+            guard exists(last), last != place else { continue }
+            future.append(place); place = last
+            return
+        }
+    }
+
+    func forward() {
+        guard !nowPlayingOpen, canGoForward else { return }
+        search = ""
+        while let next = future.popLast() {
+            guard exists(next), next != place else { continue }
+            past.append(place); place = next
+            return
+        }
+    }
+
+    /// Devuelve si el gesto era para esto.
+    private func gesture(_ event: NSEvent) -> Bool {
+        guard let window = event.window, window.attachedSheet == nil, window.sheetParent == nil, !fullScreen else { return false }
+        switch event.type {
+        case .otherMouseDown:
+            guard event.buttonNumber == 3 || event.buttonNumber == 4 else { return false }
+            event.buttonNumber == 3 ? back() : forward()
+            return true
+        case .swipe:
+            guard event.deltaX != 0 else { return false }
+            event.deltaX > 0 ? back() : forward()
+            return true
+        default:
+            // Respeta el ajuste del trackpad «Deslizar entre páginas».
+            guard NSEvent.isSwipeTrackingFromScrollEventsEnabled, event.hasPreciseScrollingDeltas else { return false }
+            if event.phase == .began { slide = .zero; slid = false }
+            guard event.phase == .began || event.phase == .changed, !slid else { return false }
+            let way: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+            slide.width += event.scrollingDeltaX * way
+            slide.height += abs(event.scrollingDeltaY)
+            guard abs(slide.width) > 70, abs(slide.width) > slide.height * 2 else { return false }
+            slid = true
+            slide.width > 0 ? back() : forward()
+            return true
         }
     }
 
@@ -125,15 +212,15 @@ final class AppModel: ObservableObject {
             guard tags != track.tags else { continue }
             do { player.replace(track.id, with: try await library.edit(track, tags: tags)) } catch { failed.append(track.title) }
         }
-        if let g = group, Groups.belongs(g, to: old) { group = Groups.renamed(g, from: old, to: name) }
+        func fix(_ p: inout Place) { p.group = p.group.map { Groups.renamed($0, from: old, to: name) } }
+        fix(&place); for i in past.indices { fix(&past[i]) }; for i in future.indices { fix(&future[i]) }
         if !failed.isEmpty { alert = "No he podido cambiar el grupo en: \(failed.joined(separator: ", "))." }
     }
 
     /// Enseña en Música o en Vídeos todo lo del grupo.
     func show(group name: String, like track: Track) {
         search = ""
-        screen = track.kind == .music ? .music : .videos
-        group = name
+        go(Place(screen: track.kind == .music ? .music : .videos, group: name))
     }
 
     func trash(_ track: Track) {
@@ -171,6 +258,10 @@ struct AlvidiPlayApp: App {
                 Divider()
                 Button("Aleatorio") { model.player.toggleShuffle() }
                 Button("Repetir") { model.player.cycleRepeat() }
+            }
+            CommandMenu("Ir") {
+                Button("Atrás") { model.back() }.keyboardShortcut("[").disabled(!model.canGoBack && !model.nowPlayingOpen)
+                Button("Adelante") { model.forward() }.keyboardShortcut("]").disabled(!model.canGoForward)
             }
             CommandGroup(after: .textEditing) { Button("Buscar") { model.findPressed += 1 }.keyboardShortcut("f") }
             CommandGroup(replacing: .newItem) {

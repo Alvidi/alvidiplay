@@ -140,8 +140,13 @@ struct ScreenHeader<Actions: View>: View {
     /// En las listas, su portada.
     var cover: [Track]?
     @ViewBuilder var actions: Actions
+    @EnvironmentObject private var model: AppModel
     var body: some View {
         HStack(spacing: 10) {
+            // Solo sale cuando hay a dónde volver.
+            if model.canGoBack {
+                IconButton(symbol: "chevron.left", label: "Atrás", size: 18) { model.back() }.padding(.leading, -8)
+            }
             if let cover {
                 Mosaic(tracks: cover).frame(width: 84, height: 84).shadow(color: .black.opacity(0.35), radius: 12, y: 5).padding(.trailing, 6).allowsHitTesting(false)
             }
@@ -181,7 +186,7 @@ struct LibraryScreen: View {
             ScreenHeader(title: name, subtitle: all.isEmpty ? nil : countText(list)) {
                 FilterField(prompt: "Buscar en \(name)", text: $filter)
             }
-            GroupBar(tracks: all)
+            GroupBar()
             if all.isEmpty {
                 EmptyState(symbol: kind == .music ? "music.note.list" : "film.stack",
                            title: kind == .music ? "Aún no hay música" : "Aún no hay vídeos",
@@ -411,48 +416,18 @@ private struct ListLink: View {
     }
 }
 
-/// Los grupos de lo que se está viendo. Al elegir un mundo salen los de dentro: Dragon Ball, y al lado Z y GT.
+/// Solo sale mientras se mira un grupo: dice cuál es y se pulsa para volver a verlo todo.
 struct GroupBar: View {
-    let tracks: [Track]
     @EnvironmentObject private var model: AppModel
-
     var body: some View {
-        let all = Groups.all(in: tracks), worlds = Groups.worlds(all)
-        let world = model.group.flatMap { g in worlds.first { Groups.belongs(g, to: $0.name) } }
-        let inside = world.map { w in all.filter { Groups.belongs($0.name, to: w.name) } } ?? []
-        // Si al elegir uno no hay más dentro, siguen a la vista los demás.
-        let shown = inside.count > 1 ? inside : worlds
-        if model.group != nil || worlds.count > 1 || (worlds.count == 1 && tracks.contains { $0.album.isEmpty }) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    tag("Todos", count: nil, on: model.group == nil) { model.group = nil }
-                    ForEach(shown) { g in
-                        let on = model.group.map { Groups.key($0) == g.id } ?? false
-                        // Pulsar el elegido lo suelta.
-                        tag(g.name, count: g.count, on: on) { model.group = on ? nil : g.name }
-                            .contextMenu {
-                                Button("Cambiar nombre del grupo…") { model.sheet = .rename(g.name) { new in Task { await model.rename(group: g.name, to: new) } } }
-                            }
-                    }
-                }
-                .padding(.horizontal, 12)
+        if let group = model.group {
+            Button { model.group = nil } label: {
+                HStack(spacing: 7) { Text(group).fontWeight(.semibold).lineLimit(1); Image(systemName: "xmark").font(.caption.bold()).opacity(0.75) }
+                    .font(.callout).foregroundStyle(.white).padding(.horizontal, 11).padding(.vertical, 4)
+                    .background(Theme.blue.opacity(0.75), in: Capsule()).contentShape(Capsule())
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(.plain).padding(.horizontal, 18).help("Volver a verlo todo").accessibilityLabel("Dejar de ver solo el grupo \(group)")
         }
-    }
-
-    private func tag(_ name: String, count: Int?, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(name).fontWeight(on ? .semibold : .regular)
-                if let count { Text("\(count)").font(.caption).monospacedDigit().opacity(0.6) }
-            }
-            .font(.callout).foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(on ? AnyShapeStyle(Theme.blue.opacity(0.75)) : AnyShapeStyle(.clear), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -521,7 +496,9 @@ struct TrackMenu: View {
             let ids = tracks.map(\.id)
             if tracks.count == 1 {
                 Button("Editar…") { model.sheet = .edit(tracks[0]) }
-                if !tracks[0].album.isEmpty { Button("Ver el grupo «\(tracks[0].album)»") { model.show(group: tracks[0].album, like: tracks[0]) } }
+                if !tracks[0].album.isEmpty { Button("Ver el grupo «\(tracks[0].album)»") { model.show(group: tracks[0].album, like: tracks[0]) }
+                    Button("Cambiar nombre del grupo…") { let old = tracks[0].album; model.sheet = .rename(old) { new in Task { await model.rename(group: old, to: new) } } }
+                }
             }
             Button("Reproducir a continuación") { tracks.reversed().forEach { player.playNext($0) } }
             Divider()
@@ -558,7 +535,7 @@ struct PlaylistScreen: View {
                         PlaylistMenu(playlist: playlist)
                     } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Más")
                 }
-                GroupBar(tracks: all)
+                GroupBar()
                 if all.isEmpty {
                     EmptyState(symbol: "music.note.list", title: "Lista vacía",
                                text: "Ve a Música o a Vídeos y arrastra lo que quieras hasta el nombre de la lista, a la izquierda.")
