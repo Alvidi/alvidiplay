@@ -19,7 +19,7 @@ struct PlayerBar: View {
             }
             .buttonStyle(.plain)
             // Ocupa lo que pida el título, hasta la mitad del hueco; solo se corta si la ventana es estrecha.
-            .frame(minWidth: 190, alignment: .leading)
+            .frame(minWidth: 160, alignment: .leading)
             .help("Abrir lo que suena")
             .disabled(player.current == nil)
 
@@ -33,7 +33,8 @@ struct PlayerBar: View {
             // Estos dos, siempre: si se apagan con la barra, el panel del ecualizador se queda apagado aunque luego suene algo.
             DJButton()
             EqualizerButton()
-            VolumeSlider().frame(width: 120)
+            // Si la ventana es estrecha, el volumen se encoge antes que nada.
+            VolumeSlider().frame(minWidth: 80, maxWidth: 120)
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
         // Sin caja: la onda llega de lado a lado.
