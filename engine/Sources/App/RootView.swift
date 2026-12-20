@@ -50,11 +50,14 @@ struct RootView: View {
         }
     }
 
+    /// YouTube ocupa todo el sitio: sin reproductor ni márgenes.
+    private var wide: Bool { model.screen == .browse && model.search.isEmpty }
+
     private var main: some View {
         HStack(spacing: 0) {
             Sidebar().frame(width: 206)
-            VStack(spacing: 10) {
-                UpdateBanner().padding(.horizontal, 14)
+            VStack(spacing: wide ? 0 : 10) {
+                UpdateBanner().padding(.horizontal, 14).padding(.top, wide ? 12 : 0)
                 Group {
                     if !model.search.isEmpty { SearchScreen() } else {
                     switch model.screen {
@@ -75,9 +78,9 @@ struct RootView: View {
                             .padding(.horizontal, 24).padding(.vertical, 16).background(Theme.blue, in: Capsule()).shadow(radius: 14).allowsHitTesting(false)
                     }
                 }
-                PlayerBar()
+                if !wide { PlayerBar() }
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, wide ? 0 : 12)
         }
         .ignoresSafeArea(edges: .top)
     }

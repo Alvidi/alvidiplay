@@ -101,7 +101,7 @@ struct BrowserScreen: View {
     @ObservedObject var browser: Browser
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
             HStack(spacing: 4) {
                 IconButton(symbol: "chevron.left", label: "Página anterior") { browser.web.goBack() }.disabled(!browser.canGoBack).opacity(browser.canGoBack ? 1 : 0.3)
                 IconButton(symbol: "chevron.right", label: "Página siguiente") { browser.web.goForward() }.disabled(!browser.canGoForward).opacity(browser.canGoForward ? 1 : 0.3)
@@ -109,7 +109,7 @@ struct BrowserScreen: View {
                 if browser.loading { ProgressView().controlSize(.small).padding(.leading, 4) }
                 Spacer()
             }
-            .padding(.horizontal, 16).padding(.top, 14)
+            .padding(.horizontal, 10).padding(.vertical, 2)
             .background(WindowBar())
             ZStack(alignment: .bottomTrailing) {
                 WebPage(web: browser.web)
@@ -122,8 +122,6 @@ struct BrowserScreen: View {
                 }
                 if let video = browser.video { GrabButton(video: video).id(video).padding(22) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 14)
         }
         .onAppear { browser.open() }
         .onDisappear { browser.pause() }
