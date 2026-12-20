@@ -4,7 +4,11 @@ import Foundation
 /// Qué se escucha y cuánto. Se queda en la carpeta del usuario, en «.alvidiplay/escuchas.json»; no sale del Mac.
 @MainActor
 final class Listening: ObservableObject {
-    struct Plays: Codable, Equatable, Sendable { var count: Int, last: Date }
+    struct Plays: Codable, Equatable, Sendable {
+        var count: Int, last: Date
+        /// Cuándo sonó, las últimas veces: para el top de la semana y del mes. Lo guardado antes no lo tiene.
+        var times: [Date]? = nil
+    }
     @Published private(set) var plays: [String: Plays] = [:]
     private let library: Library
     private var loaded: URL?
@@ -29,7 +33,10 @@ final class Listening: ObservableObject {
 
     func add(_ track: Track, at date: Date = Date()) {
         load()
-        plays[track.id] = Plays(count: (plays[track.id]?.count ?? 0) + 1, last: date)
+        var p = plays[track.id] ?? Plays(count: 0, last: date)
+        p.count += 1; p.last = max(p.last, date)
+        p.times = Array(((p.times ?? []) + [date]).suffix(500))
+        plays[track.id] = p
         save()
     }
 
@@ -89,6 +96,88 @@ enum Taste {
         let artists = turned(names(\.artist), 6 - mixes.count - groups.count).compactMap { a in search(a.name).map { Idea(title: a.name, text: "Más de", why: "Porque tienes \(count(\.artist, a.name))", url: $0, track: a.track) } }
         var out: [Idea] = [], seen = Set<String>()
         for i in 0..<6 { for list in [mixes, groups, artists] where i < list.count && seen.insert(list[i].id).inserted { out.append(list[i]) } }
+        return out
+    }
+
+    // MARK: Tu top
+
+    enum Period: String, CaseIterable, Identifiable, Sendable {
+        case week = "Semana", month = "Mes", ever = "Siempre"
+        var id: Self { self }
+        var days: Double? { switch self { case .week: 7; case .month: 30; case .ever: nil } }
+    }
+
+    /// Cómo se mueve una canción en el top respecto al periodo anterior.
+    enum Move: Equatable, Sendable { case up(Int), down(Int), same, new }
+
+    struct Ranked: Identifiable, Equatable {
+        let track: Track, plays: Int, move: Move
+        var id: String { track.id }
+    }
+
+    /// Escuchas dentro del periodo y en el periodo de antes (para «Siempre», hasta hace una semana).
+    static func counts(_ plays: [String: Listening.Plays], _ period: Period, now: Date = Date()) -> (now: [String: Int], before: [String: Int]) {
+        var cur: [String: Int] = [:], old: [String: Int] = [:]
+        for (id, p) in plays {
+            let ages = (p.times ?? [p.last]).map { now.timeIntervalSince($0) }
+            if let days = period.days {
+                let len = days * 86_400
+                cur[id] = ages.filter { $0 >= 0 && $0 < len }.count
+                old[id] = ages.filter { $0 >= len && $0 < 2 * len }.count
+            } else {
+                cur[id] = p.count
+                old[id] = p.count - ages.filter { $0 >= 0 && $0 < 7 * 86_400 }.count
+            }
+        }
+        return (cur, old)
+    }
+
+    /// Tus canciones más escuchadas en el periodo, con si suben, bajan o son nuevas.
+    static func top(_ tracks: [Track], _ plays: [String: Listening.Plays], _ period: Period, now: Date = Date(), limit: Int = 5) -> [Ranked] {
+        let (cur, old) = counts(plays, period, now: now)
+        let music = tracks.filter { $0.kind == .music }
+        func order(_ n: [String: Int]) -> [Track] {
+            music.filter { n[$0.id] ?? 0 > 0 }.sorted { (n[$0.id]!, plays[$0.id]!.last, $1.id) > (n[$1.id]!, plays[$1.id]!.last, $0.id) }
+        }
+        let before = Dictionary(order(old).enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: min)
+        return order(cur).prefix(limit).enumerated().map { pair -> Ranked in
+            let i = pair.offset, t = pair.element
+            var move = Move.new
+            if let was = before[t.id] { move = was == i ? .same : was > i ? .up(was - i) : .down(i - was) }
+            return Ranked(track: t, plays: cur[t.id]!, move: move)
+        }
+    }
+
+    struct Summary: Equatable {
+        var artist: String?
+        var playlist: Library.Playlist?
+        var seconds: Double
+    }
+
+    /// El resumen de al lado del top: artista favorito, lista más puesta y tiempo escuchando.
+    static func summary(_ tracks: [Track], _ plays: [String: Listening.Plays], _ playlists: [Library.Playlist], _ period: Period, now: Date = Date()) -> Summary {
+        let cur = counts(plays, period, now: now).now
+        var byArtist: [String: Int] = [:], name: [String: String] = [:]
+        for t in tracks { let k = Groups.key(t.artist), n = cur[t.id] ?? 0; guard !k.isEmpty, n > 0 else { continue }; byArtist[k, default: 0] += n; if name[k] == nil { name[k] = t.artist } }
+        let artist = byArtist.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { name[$0.key] }
+        let lists = playlists.map { l in (l, l.items.reduce(0) { $0 + (cur[$1] ?? 0) }) }.filter { $0.1 > 0 }
+        let playlist = lists.max { $0.1 < $1.1 }?.0
+        let seconds = tracks.reduce(0.0) { $0 + Double(cur[$1.id] ?? 0) * $1.duration }
+        return Summary(artist: artist, playlist: playlist, seconds: seconds)
+    }
+
+    /// «Tu mezcla de la semana»: lo que más escuchas este mes, intercalado con lo que tenías olvidado (más de un mes sin sonar).
+    static func weekMix(_ tracks: [Track], _ plays: [String: Listening.Plays], now: Date = Date()) -> [Track] {
+        let music = tracks.filter { $0.kind == .music }
+        let liked = top(music, plays, .month, now: now, limit: 12).map(\.track)
+        let forgotten = Array(music.filter { plays[$0.id].map { now.timeIntervalSince($0.last) > 30 * 86_400 } ?? false }
+            .sorted { (plays[$0.id]!.count, $1.id) > (plays[$1.id]!.count, $0.id) }.prefix(12))
+        var out: [Track] = []
+        for i in 0..<max(liked.count, forgotten.count) {
+            if i < liked.count { out.append(liked[i]) }
+            if i < forgotten.count { out.append(forgotten[i]) }
+        }
+        if out.count < 8 { out += music.sorted { $0.added > $1.added }.filter { !out.contains($0) }.prefix(8 - out.count) }
         return out
     }
 

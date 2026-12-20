@@ -1,43 +1,51 @@
 import SwiftUI
 
-/// Lo primero que se ve: lo tuyo a mano y puertas a música nueva.
+/// Lo primero que se ve: destacados, tu top, ideas de YouTube Music, lo nuevo y tus listas.
 struct HomeScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
     @State private var turn = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
+    @AppStorage("inicio.periodo") private var period: Taste.Period = .month
 
     var body: some View {
-        let recent = Taste.recent(library.tracks, listening.plays), top = Taste.favorites(library.music, listening.plays)
         let new = library.tracks.sorted { $0.added > $1.added }
         let ideas = Taste.ideas(library.tracks, listening.plays, turn: turn)
+        let mix = Taste.weekMix(library.tracks, listening.plays)
+        let top = Taste.top(library.tracks, listening.plays, period)
+        let summary = Taste.summary(library.tracks, listening.plays, library.playlists, period)
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: "Inicio") { EmptyView() }
             if library.tracks.isEmpty {
                 EmptyState(symbol: "music.note.house", title: "Aquí verás tu música", text: "Busca algo en «YouTube Music» y descárgalo, o arrastra aquí tus archivos desde el Finder.")
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 30) {
                         TidySection()
-                        part("YouTube Music") {
-                            Button("Abrir") { model.screen = .browse }
+                        section("Destacado para ti") {
+                            HStack(spacing: 16) { MixCard(tracks: mix); ChartsCard() }.frame(height: 230)
                         }
-                        if !ideas.isEmpty { section("Para descubrir", more: { turn += 1 }) {
+                        if !listening.plays.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack {
+                                    Text("Tu top").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                                    Spacer()
+                                    Picker("Periodo", selection: $period) { ForEach(Taste.Period.allCases) { Text($0.rawValue).tag($0) } }
+                                        .pickerStyle(.segmented).labelsHidden().frame(width: 240)
+                                }
+                                TopList(rows: top, summary: summary, period: period)
+                            }
+                        }
+                        if !ideas.isEmpty { section("Para descubrir en YouTube Music", more: { turn += 1 }) {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) { ForEach(ideas) { IdeaCard(idea: $0) } }
                         } }
-                        part("Tu biblioteca") { Button("Abrir") { model.screen = .music } }.padding(.top, 10)
-                        if !recent.isEmpty { section("Volver a escuchar") { TileRow(tracks: recent) } }
-                        if top.count > 2 { section("Lo que más escuchas") { TileRow(tracks: top) } }
                         section("Recién añadido") { TileRow(tracks: new) }
+                        if !library.playlists.isEmpty { section("Tus listas") { PlaylistRow() } }
                     }
                     .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 16)
                 }
             }
         }
-    }
-
-    private func part(_ title: String, @ViewBuilder _ actions: () -> some View) -> some View {
-        HStack { Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader); Spacer(); actions() }.padding(.bottom, -12)
     }
 
     private func section(_ title: String, more: (() -> Void)? = nil, @ViewBuilder _ content: () -> some View) -> some View {
@@ -167,5 +175,164 @@ struct TidySection: View {
     private func use(_ all: [Downloader.Proposal]) {
         saving = true
         Task { await model.tidy(all); saving = false }
+    }
+}
+
+/// «Tu mezcla de la semana»: lo que más escuchas con lo que tenías olvidado.
+private struct MixCard: View {
+    let tracks: [Track]
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        HStack(spacing: 20) {
+            Mosaic(tracks: tracks, radius: 12, pixels: 300).frame(width: 170, height: 170).shadow(color: .black.opacity(0.35), radius: 12, y: 5)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("TU BIBLIOTECA").font(.caption.bold()).foregroundStyle(Theme.sky)
+                Text("Tu mezcla de la semana").font(.title2.bold()).lineLimit(2)
+                Text("Lo que más escuchas, mezclado con canciones que tenías olvidadas.").foregroundStyle(.secondary).lineLimit(3)
+                Button { if let first = tracks.first { model.play(first, in: tracks) } } label: {
+                    Label("Reproducir", systemImage: "play.fill").padding(.horizontal, 6)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large).disabled(tracks.isEmpty).padding(.top, 6)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [Theme.deep, Theme.navy], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// Puerta a las listas oficiales de YouTube Music, que se abren en la pestaña de dentro de la app.
+private struct ChartsCard: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("YOUTUBE MUSIC · LISTAS OFICIALES").font(.caption.bold()).foregroundStyle(Color(red: 1, green: 0.72, blue: 0.68))
+            Spacer(minLength: 0)
+            Text("Lo más escuchado").font(.title.bold())
+            Text("Los tops de YouTube Music: escucha y descarga lo que te guste.").foregroundStyle(.white.opacity(0.8)).lineLimit(2)
+            HStack(spacing: 10) {
+                Button("Ver el top") { open("https://music.youtube.com/charts") }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                Button("Novedades") { open("https://music.youtube.com/new_releases") }.buttonStyle(.bordered)
+            }
+            .controlSize(.large).padding(.top, 4)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Color(red: 0.36, green: 0.11, blue: 0.15), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+    private func open(_ address: String) { if let url = URL(string: address) { model.openYouTube(url) } }
+}
+
+/// Tu top: tus canciones más escuchadas y, al lado, el resumen del periodo.
+private struct TopList: View {
+    let rows: [Taste.Ranked]
+    let summary: Taste.Summary
+    let period: Taste.Period
+    var body: some View {
+        HStack(alignment: .top, spacing: 20) {
+            VStack(spacing: 0) {
+                if rows.isEmpty {
+                    Text(period == .week ? "Esta semana aún no has escuchado nada." : "Este mes aún no has escuchado nada.")
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
+                }
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                    TopRow(rank: i + 1, row: row, best: rows.first?.plays ?? 1, list: rows.map(\.track))
+                    if i < rows.count - 1 { Divider() }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            SummaryCard(summary: summary, period: period).frame(width: 230)
+        }
+    }
+}
+
+private struct TopRow: View {
+    let rank: Int, row: Taste.Ranked, best: Int, list: [Track]
+    @EnvironmentObject private var model: AppModel
+    @State private var hover = false
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("\(rank)").font(.title3.bold()).monospacedDigit().foregroundStyle(Theme.sky).frame(width: 26, alignment: .trailing)
+            Artwork(track: row.track, pixels: 120, radius: 7).frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.track.title).fontWeight(.medium).lineLimit(1)
+                Text(row.track.artist.isEmpty ? row.track.album : row.track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(minWidth: 120, idealWidth: 260, maxWidth: 260, alignment: .leading)
+            ProgressView(value: Double(row.plays), total: Double(max(best, 1))).tint(Theme.sky).frame(minWidth: 40)
+            Text(row.plays == 1 ? "1 vez" : "\(row.plays) veces").font(.callout).foregroundStyle(.secondary).monospacedDigit().frame(width: 70, alignment: .trailing)
+            move.frame(width: 60, alignment: .trailing)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 6)
+        .background(.primary.opacity(hover ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { model.play(row.track, in: list) }
+        .background(DragArea(tracks: { [row.track] }, enabled: { !model.nowPlayingOpen }))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.play(row.track, in: list) }
+        .contextMenu { TrackMenu(tracks: [row.track]) }
+    }
+
+    @ViewBuilder private var move: some View {
+        switch row.move {
+        case .up(let n): Label("\(n)", systemImage: "arrow.up").font(.caption.bold()).foregroundStyle(.green).accessibilityLabel("Sube \(n)")
+        case .down(let n): Label("\(n)", systemImage: "arrow.down").font(.caption.bold()).foregroundStyle(.orange).accessibilityLabel("Baja \(n)")
+        case .same: Text("=").font(.caption.bold()).foregroundStyle(.secondary).accessibilityLabel("Igual")
+        case .new: Text("NUEVA").font(.caption2.bold()).foregroundStyle(Theme.sky)
+        }
+    }
+}
+
+private struct SummaryCard: View {
+    let summary: Taste.Summary, period: Taste.Period
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(period == .week ? "TU SEMANA" : period == .month ? "TU MES" : "DESDE EL PRINCIPIO").font(.caption.bold()).foregroundStyle(Theme.sky)
+            item("Artista favorito", summary.artist ?? "—")
+            if let list = summary.playlist {
+                Button { model.screen = .playlist(list.id) } label: { item("Lista más puesta", list.name) }.buttonStyle(.plain)
+            } else { item("Lista más puesta", "—") }
+            item("Tiempo escuchando", time(summary.seconds))
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    private func item(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+    private func time(_ s: Double) -> String {
+        let m = Int(s / 60)
+        return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
+    }
+}
+
+/// Tus listas, con su portada de cuatro carátulas.
+private struct PlaylistRow: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var library: Library
+    var body: some View {
+        let byID = Dictionary(library.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 200), spacing: 16)], alignment: .leading, spacing: 16) {
+            ForEach(library.playlists) { list in
+                let items = list.items.compactMap { byID[$0] }
+                Button { model.screen = .playlist(list.id) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Mosaic(tracks: items, radius: 12).aspectRatio(1, contentMode: .fit)
+                        Text(list.name).fontWeight(.medium).lineLimit(1).padding(.top, 2)
+                        Text(items.count == 1 ? "1 canción" : "\(items.count) canciones").font(.callout).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }

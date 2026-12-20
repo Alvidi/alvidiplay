@@ -403,6 +403,17 @@ enum SelfTest {
         player.stop()
         listening.add(one); listening.add(two, at: Date().addingTimeInterval(60))
         check(Taste.recent(library.tracks, listening.plays).map(\.id) == [two.id, one.id] && Taste.favorites(library.tracks, listening.plays).map(\.id) == [one.id], "recientes y favoritas")
+        do {
+            let now = Date(), d = 86_400.0
+            let p: [String: Listening.Plays] = [
+                one.id: .init(count: 4, last: now.addingTimeInterval(-d), times: [-40, -40, -40, -1].map { now.addingTimeInterval($0 * d) }),
+                two.id: .init(count: 2, last: now.addingTimeInterval(-d), times: [-2, -1].map { now.addingTimeInterval($0 * d) })
+            ]
+            let week = Taste.top(library.tracks, p, .week, now: now), ever = Taste.top(library.tracks, p, .ever, now: now)
+            check(week.map(\.track.id) == [two.id, one.id] && week.map(\.plays) == [2, 1] && week.allSatisfy { $0.move == .new }, "tu top de la semana")
+            check(ever.map(\.track.id) == [one.id, two.id] && ever.map(\.move) == [.same, .new], "tu top de siempre, con lo que sube")
+            check(Taste.summary(library.tracks, p, [], .week, now: now).seconds == 3 * (library.tracks.first { $0.id == one.id }?.duration ?? 0), "tiempo escuchando")
+        }
         if let new = try? await library.edit(one, tags: .init(title: "Nueva", artist: "Alguien & Cía", album: "Mundo")) {
             check(listening.plays[new.id]?.count == 2 && listening.plays[one.id] == nil, "al cambiar el nombre no se pierden las escuchas")
             check(Listening(library: library).plays == listening.plays, "y quedan guardadas")
