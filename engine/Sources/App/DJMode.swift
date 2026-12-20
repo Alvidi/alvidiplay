@@ -34,7 +34,24 @@ final class DJMode: ObservableObject {
         // Si el usuario da al play normal, el DJ se calla.
         watching = player.$playing.dropFirst().filter { $0 }.sink { [weak self] _ in self?.stop() }
         self.session = session
-        session.start(with: music.map(\.url))
+        // Aleatorio: cada vez otro orden, pero siempre enlazando por ritmo y tono.
+        session.start(with: music.map(\.url), options: .init(shuffleSeed: UInt64.random(in: 1...UInt64.max)))
+    }
+
+    /// El botón de la barra: entra con lo que suena (o con toda la música) y, si ya está, sale.
+    func toggle(player: Player, library: Library) {
+        if active { stop(); return }
+        let queue = player.queue.filter { $0.kind == .music }
+        if !queue.isEmpty { start("Lo que suena", tracks: queue, player: player) }
+        else { start("Toda la música", tracks: library.music, player: player) }
+    }
+
+    /// Dónde va el pulso: 0 justo en el golpe, hasta 1 antes del siguiente. nil si no hay ritmo.
+    func beatPhase() -> Double? {
+        guard let session, case .playing = session.phase, session.engine.isPlaying,
+              let now = session.engine.nowPlaying, now.bpm > 0 else { return nil }
+        let beats = (session.engine.currentTime - now.firstBeat) / now.beatLength
+        return beats - beats.rounded(.down)
     }
 
     func stop() {
@@ -85,7 +102,7 @@ struct DJBar: View {
     var body: some View {
         if dj.active {
             HStack(spacing: 12) {
-                Image(systemName: "dial.medium.fill").font(.system(size: 22)).foregroundStyle(Theme.gradient)
+                Image(systemName: "opticaldisc.fill").font(.system(size: 22)).foregroundStyle(Theme.gradient)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Modo DJ · \(dj.listName) · \(dj.phaseText)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -107,5 +124,37 @@ struct DJBar: View {
             .glass(16)
             .padding(.horizontal, 14)
         }
+    }
+}
+
+/// El plato del DJ, al lado del ecualizador. Mientras mezcla, late al ritmo de la canción.
+struct DJButton: View {
+    @ObservedObject var dj = DJMode.shared
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
+
+    var body: some View {
+        Button { dj.toggle(player: player, library: library) } label: {
+            TimelineView(.animation(paused: !dj.active)) { _ in
+                let phase = dj.beatPhase()
+                // Golpe y caída rápida en cada beat; sin ritmo todavía (analizando), un latido suave.
+                let pulse = phase.map { exp(-$0 * 6) } ?? (dj.active ? 0.5 + 0.5 * sin(Date().timeIntervalSinceReferenceDate * 3) : 0)
+                ZStack {
+                    if dj.active {
+                        Circle().fill(Theme.blue.opacity(0.25 * pulse)).frame(width: 26, height: 26).scaleEffect(1 + 0.35 * pulse)
+                    }
+                    Image(systemName: "opticaldisc.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(dj.active ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(.primary))
+                        .scaleEffect(1 + 0.12 * pulse)
+                }
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!dj.active && library.music.isEmpty)
+        .help(dj.active ? "Salir del modo DJ" : "Modo DJ: mezcla lo que suena (o toda tu música) en orden aleatorio, enlazando por ritmo y tono")
+        .accessibilityLabel(dj.active ? "Salir del modo DJ" : "Modo DJ")
     }
 }

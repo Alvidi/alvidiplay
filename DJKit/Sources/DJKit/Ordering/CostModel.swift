@@ -17,6 +17,7 @@ struct CostModel {
     static let halfTimePenalty = 0.1
     static let unknownTempoCost = 0.6
     static let jitter = 0.15        // ruido máximo con semilla
+    static let randomSlack = 0.15   // con semilla, cuánto peor que la mejor se acepta para variar
 
     init(tracks: [TrackAnalysis], options: SetPlanner.Options) {
         let n = tracks.count
@@ -121,19 +122,34 @@ struct CostModel {
                 scored.append((t, pl(t, 0) + noise))
             }
             scored.sort { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0 < $1.0 }
-            starts = scored.prefix(count).map { $0.0 }
+            if rng != nil {
+                // Con semilla (modo aleatorio): arranques al azar entre la mejor mitad
+                // para empezar, no siempre los mismos, así cada sesión suena distinta.
+                var pool = scored.prefix(max(count, (n + 1) / 2)).map { $0.0 }
+                starts = []
+                while starts.count < count, !pool.isEmpty {
+                    let k = Int(rng!.next() % UInt64(pool.count))
+                    starts.append(pool.remove(at: k))
+                }
+            } else {
+                starts = scored.prefix(count).map { $0.0 }
+            }
         }
 
         let lo = fixedFirst == nil ? 0 : 1
-        var best: [Int] = []
-        var bestCost = Double.infinity
+        var found: [(order: [Int], cost: Double)] = []
         for s in starts {
             var order = greedy(start: s, rng: &rng)
             improve(&order, lo: lo)
-            let c = totalCost(order)
-            if c < bestCost - 1e-12 { best = order; bestCost = c }
+            found.append((order, totalCost(order)))
         }
-        return best
+        let bestCost = found.map(\.cost).min() ?? 0
+        if rng != nil {
+            // Cualquiera de las buenas (hasta un 15 % peor que la mejor), elegida por la semilla.
+            let good = found.filter { $0.cost <= bestCost + abs(bestCost) * Self.randomSlack + 1e-12 }
+            return good[Int(rng!.next() % UInt64(good.count))].order
+        }
+        return found.first { $0.cost <= bestCost + 1e-12 }?.order ?? []
     }
 
     /// Construcción voraz: en cada posición, la siguiente más barata.

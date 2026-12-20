@@ -542,7 +542,7 @@ struct PlaylistScreen: View {
                     FilterField(prompt: "Buscar en la lista", text: $filter)
                     Button {
                         DJMode.shared.start(playlist.name, tracks: all, player: player)
-                    } label: { Label("Modo DJ", systemImage: "dial.medium.fill") }
+                    } label: { Label("Modo DJ", systemImage: "opticaldisc.fill") }
                         .disabled(!all.contains { $0.kind == .music })
                         .help("Ordena la lista por ritmo y tono y la mezcla sola, sin cortes")
                     Menu {

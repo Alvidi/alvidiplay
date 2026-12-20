@@ -31,6 +31,7 @@ struct PlayerBar: View {
             .disabled(player.current == nil)
 
             // Estos dos, siempre: si se apagan con la barra, el panel del ecualizador se queda apagado aunque luego suene algo.
+            DJButton()
             EqualizerButton()
             VolumeSlider().frame(width: 120)
         }
