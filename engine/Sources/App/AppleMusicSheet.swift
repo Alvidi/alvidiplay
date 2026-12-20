@@ -4,10 +4,14 @@ import UniformTypeIdentifiers
 /// Busca en YouTube Music lo que hay en la app Música y baja en audio lo que se marque.
 @MainActor
 final class AppleMusicImport: ObservableObject {
+    /// Uno para toda la app: al cerrar la ventana para escuchar una, lo encontrado sigue ahí.
+    static let shared = AppleMusicImport()
     struct Row: Identifiable {
         let id = UUID()
         let song: AppleMusic.Song
         var have = false, verdict: AppleMusic.Verdict?
+        /// «Parece que ya la tienes»: la que se le parece.
+        var similar: String?
         /// El vídeo elegido para bajar; nil, no se baja.
         var pick: String?
     }
@@ -32,10 +36,17 @@ final class AppleMusicImport: ObservableObject {
 
     func search(library: Library, tool: URL) async {
         var seen = Set<AppleMusic.Song>()
-        rows = songs.filter { seen.insert($0).inserted }.map { Row(song: $0, have: AppleMusic.have($0, in: library.music)) }
+        let music = library.music, videos = Set(library.tracks.compactMap(\.youtube))
+        rows = songs.filter { seen.insert($0).inserted }.map { song in
+            let have = AppleMusic.have(song, in: music)
+            var row = Row(song: song, have: have, similar: have ? nil : AppleMusic.similar(song, in: music).map { [$0.title, $0.artist].filter { !$0.isEmpty }.joined(separator: " — ") })
+            // Lo ya buscado antes (si se paró a medias) no se vuelve a buscar.
+            if !have, let v = found[song] { apply(v, to: &row, videos: videos) }
+            return row
+        }
         searching = true; stop = false
         defer { searching = false }
-        let todo = rows.indices.filter { !rows[$0].have }
+        let todo = rows.indices.filter { !rows[$0].have && rows[$0].verdict == nil }
         // De dos en dos: más rápido y sin agobiar a YouTube.
         for start in stride(from: 0, to: todo.count, by: 2) {
             if stop { break }
@@ -48,21 +59,34 @@ final class AppleMusicImport: ObservableObject {
                 for await r in group { all.append(r) }
                 return all
             }
-            for (i, song, found) in results where i < rows.count && rows[i].song == song {
-                let v = AppleMusic.judge(song, found)
-                rows[i].verdict = v
-                if case .sure(let c) = v { rows[i].pick = c.id }
+            for (i, song, list) in results where i < rows.count && rows[i].song == song {
+                // Si la búsqueda falla (sin red), no se apunta: se reintenta la próxima vez.
+                guard !list.isEmpty || !stop else { continue }
+                let v = AppleMusic.judge(song, list)
+                found[song] = v
+                apply(v, to: &rows[i], videos: videos)
             }
         }
     }
     func cancel() { stop = true }
+    /// Lo encontrado de cada canción, para no buscarla dos veces.
+    private var found: [AppleMusic.Song: AppleMusic.Verdict] = [:]
+    private func apply(_ v: AppleMusic.Verdict, to row: inout Row, videos: Set<String>) {
+        row.verdict = v
+        if case .sure(let c) = v {
+            if videos.contains(c.id) { row.have = true; row.pick = nil }
+            // Si se parece a una que ya tienes, la decide él.
+            else { row.pick = row.similar == nil ? c.id : nil }
+        }
+    }
 
     var chosen: [String] { rows.compactMap(\.pick) }
     var done: Int { rows.filter { $0.have || $0.verdict != nil }.count }
 }
 
 struct AppleMusicSheet: View {
-    @StateObject private var work = AppleMusicImport()
+    @ObservedObject private var work = AppleMusicImport.shared
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var downloader: Downloader
     @EnvironmentObject private var tool: DownloadTool
@@ -86,11 +110,11 @@ struct AppleMusicSheet: View {
                     }
                 }
                 if work.rows.isEmpty {
-                    Text("Se busca cada canción sin usar tu cuenta: unos 5 segundos por canción, así que \(work.songs.count) tardan unos \(max(1, work.songs.count * 5 / 60)) minutos. Puedes parar cuando quieras.")
+                    Text("Busca en YouTube Music la canción oficial, no vídeos: solo marca las que tienen el mismo artista, nombre y duración. Tributos, versiones y directos nunca se marcan solos. Sin usar tu cuenta: unos 5 segundos por canción, así que \(work.songs.count) tardan unos \(max(1, work.songs.count * 5 / 60)) minutos. Puedes parar cuando quieras.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     if work.searching { ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))) { Text("Buscando \(work.done) de \(work.rows.count)…").font(.callout) } }
-                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0) } } }
+                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0) { listen($0) } } } }
                         .frame(minHeight: 260, maxHeight: 420)
                     Text(summary).font(.callout).foregroundStyle(.secondary)
                 }
@@ -98,11 +122,11 @@ struct AppleMusicSheet: View {
             if let p = work.problem { Text(p).foregroundStyle(.orange) }
             HStack {
                 Spacer()
-                Button("Cerrar", role: .cancel) { work.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cerrar", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 if !work.chosen.isEmpty {
                     Button("Bajar \(work.chosen.count) en audio") {
                         downloader.add(work.chosen.map(YouTubeLink.page).joined(separator: "\n"), mode: .audio)
-                        work.cancel(); dismiss()
+                        work.cancel(); work.rows = []; dismiss()
                     }.keyboardShortcut(.defaultAction).disabled(work.searching)
                 }
             }
@@ -114,11 +138,18 @@ struct AppleMusicSheet: View {
         }
     }
 
+    /// Abre esa canción en YouTube Music, dentro de AlvidiPlay. Lo encontrado se queda guardado.
+    private func listen(_ id: String) {
+        dismiss()
+        if let url = URL(string: YouTubeLink.song(id)) { model.openYouTube(url) }
+    }
+
     private var summary: String {
         let have = work.rows.filter(\.have).count
         let doubtful = work.rows.filter { if case .doubtful = $0.verdict { return true } else { return false } }.count
         let missing = work.rows.filter { $0.verdict == .missing }.count
-        return ["\(work.chosen.count) marcadas", have > 0 ? "\(have) ya las tienes" : nil, doubtful > 0 ? "\(doubtful) dudosas: elige tú" : nil, missing > 0 ? "\(missing) sin encontrar" : nil]
+        let similar = work.rows.filter { !$0.have && $0.similar != nil }.count
+        return ["\(work.chosen.count) marcadas", have > 0 ? "\(have) ya las tienes" : nil, similar > 0 ? "\(similar) se parecen a otras tuyas" : nil, doubtful > 0 ? "\(doubtful) dudosas: elige tú" : nil, missing > 0 ? "\(missing) sin encontrar" : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -138,15 +169,25 @@ struct AppleMusicSheet: View {
 
     private struct RowView: View {
         @Binding var row: AppleMusicImport.Row
+        let listen: (String) -> Void
         var body: some View {
             HStack(spacing: 10) {
                 Toggle("", isOn: Binding(get: { row.pick != nil }, set: { on in row.pick = on ? first : nil })).labelsHidden().disabled(first == nil || row.have)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(row.song.name).lineLimit(1)
-                    Text(row.song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 5) {
+                        if let similar = row.similar, !row.have {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
+                                .help("Parece que ya la tienes: «\(similar)»").accessibilityLabel("Parece que ya la tienes")
+                        }
+                        Text(row.song.name).lineLimit(1)
+                    }
+                    Text(row.similar.map { row.have ? row.song.artist : "Parece que ya la tienes: \($0)" } ?? row.song.artist).font(.caption).foregroundStyle(row.similar != nil && !row.have ? .orange : .secondary).lineLimit(1)
                 }
                 Spacer()
                 status
+                if let id = row.pick ?? first, !row.have {
+                    IconButton(symbol: "play.circle", label: "Escucharla en YouTube Music", size: 15) { listen(id) }
+                }
             }
             .padding(.vertical, 5).padding(.horizontal, 6)
         }
@@ -158,7 +199,8 @@ struct AppleMusicSheet: View {
                 switch row.verdict {
                 case nil: ProgressView().controlSize(.small)
                 case .missing: Text("No encontrada").font(.callout).foregroundStyle(.secondary)
-                case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 260, alignment: .trailing)
+                case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 280, alignment: .trailing)
+                        .help("Canción oficial en YouTube Music: mismo artista, mismo nombre y misma duración")
                 case .doubtful(let all):
                     Picker("Cuál", selection: $row.pick) {
                         Text("Ninguna").tag(String?.none)
@@ -169,7 +211,7 @@ struct AppleMusicSheet: View {
         }
         static func text(_ c: AppleMusic.Candidate) -> String {
             let time = c.seconds.map { String(format: " · %d:%02d", Int($0) / 60, Int($0) % 60) } ?? ""
-            return "\(c.title) — \(c.artist)\(time)"
+            return "\(c.title) — \(c.artist)\(c.album.isEmpty ? "" : " · " + c.album)\(time)"
         }
     }
 }

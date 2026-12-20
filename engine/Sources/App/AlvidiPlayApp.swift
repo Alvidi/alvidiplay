@@ -133,6 +133,7 @@ final class AppModel: ObservableObject {
     func tidy(_ all: [Downloader.Proposal]) async {
         var failed: [String] = []
         for p in all {
+            if p.tags == p.track.tags { downloader.settle(p.job); continue }
             do { player.replace(p.track.id, with: try await library.edit(p.track, tags: p.tags)) } catch { failed.append(p.track.title) }
         }
         if !failed.isEmpty { alert = "No he podido cambiar: " + failed.joined(separator: ", ") }

@@ -523,6 +523,16 @@ enum SelfTest {
         let q = AppleMusic.Candidate(id: "fJ9rUzIMcZQ", title: "Bohemian Rhapsody", artist: "Queen", seconds: 355)
         check(AppleMusic.judge(queen, [q]) == .sure(q), "Música: «Remastered 2011» no estorba")
         check(AppleMusic.judge(time, [cover]) != .sure(cover), "Música: una versión de otro no se da por buena")
+        let lp = AppleMusic.Song(name: "Faint", artist: "LINKIN PARK", album: "Meteora", seconds: 162)
+        let mine = [Track(id: "faint", url: URL(fileURLWithPath: "/m/Faint - Linkin Park - Linkin Park.m4a"), kind: .music, title: "Faint", artist: "", album: "Linkin Park", duration: 162, added: .now)]
+        check(AppleMusic.have(lp, in: mine) && !AppleMusic.have(AppleMusic.Song(name: "Faint", artist: "Otro", seconds: nil), in: mine), "Música: la que ya tienes se salta")
+        check(AppleMusic.similar(AppleMusic.Song(name: "Faint", artist: "Otro", seconds: nil), in: mine) != nil && AppleMusic.similar(AppleMusic.Song(name: "Numb", artist: "LINKIN PARK", seconds: nil), in: mine) == nil, "Música: avisa de la que se parece")
+        let tribute = AppleMusic.Candidate(id: "c", title: "Faint", artist: "Linkin Park Tribute Band", seconds: 162)
+        let real = AppleMusic.Candidate(id: "d", title: "Faint", artist: "Linkin Park", album: "Meteora", seconds: 163)
+        check(AppleMusic.judge(lp, [tribute, real]) == .sure(real), "Música: el original antes que un tributo")
+        check(AppleMusic.judge(lp, [tribute]) != .sure(tribute), "Música: un tributo nunca se marca solo")
+        check(AppleMusic.judge(lp, [AppleMusic.Candidate(id: "e", title: "Faint (Live)", artist: "Linkin Park", seconds: 170)]) != .sure(real), "Música: el directo tampoco")
+        check(AppleMusic.judge(lp, [AppleMusic.Candidate(id: "f", title: "Faint", artist: "Linkin Park", seconds: 200)]).isSure == false, "Música: si dura distinto, que lo mire él")
         check(AppleMusic.judge(time, [AppleMusic.Candidate(id: "b", title: "Nada que ver", artist: "Otro", seconds: 30)]) == .missing, "Música: si no hay nada parecido, lo dice")
         check(AppleMusic.searchPage(e.songs[2]).absoluteString == "https://music.youtube.com/search?q=Se%C3%B1or%20%C3%91and%C3%BA%20Canci%C3%B3n%20de%20%C3%81lvaro#songs", "Música: busca por artista y nombre")
     }

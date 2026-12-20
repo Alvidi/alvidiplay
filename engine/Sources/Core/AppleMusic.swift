@@ -8,7 +8,10 @@ enum AppleMusic {
 
     /// Lo que sale al buscar en YouTube Music.
     struct Candidate: Sendable, Equatable { var id: String, title: String, artist: String, album = "", seconds: Double? }
-    enum Verdict: Equatable { case sure(Candidate), doubtful([Candidate]), missing }
+    enum Verdict: Equatable {
+        case sure(Candidate), doubtful([Candidate]), missing
+        var isSure: Bool { if case .sure = self { true } else { false } }
+    }
 
     static func read(_ data: Data, name: String = "") throws -> Export {
         guard let root = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any], let all = root["Tracks"] as? [String: [String: Any]] else {
@@ -80,19 +83,49 @@ enum AppleMusic {
         return title * 0.45 + artist * 0.3 + time * 0.25
     }
 
+    /// Lo que delata otra versión: si el nombre de Apple Music no lo dice, no es la misma canción.
+    static let otherVersion: Set<String> = ["tribute", "tributo", "homenaje", "cover", "covers", "karaoke", "instrumental", "remix", "remixed", "live", "directo", "vivo",
+        "acoustic", "acustica", "acustico", "sped", "slowed", "reverb", "nightcore", "8d", "piano", "orchestral", "orquestal", "lofi", "mashup", "parody", "parodia", "rendition", "made", "famous", "style"]
+    private static func all(_ text: String) -> Set<String> { Set(Groups.plain(text).split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
+
+    /// La misma canción, sin dudas: mismo artista, mismo nombre, duración casi igual y nada de versiones.
+    static func exact(_ s: Song, _ c: Candidate) -> Bool {
+        let name = words(s.name), title = words(c.title)
+        let sameName = !name.isEmpty && name == title
+        let artist = words(s.artist), theirs = words(c.artist)
+        let sameArtist = !artist.isEmpty && artist.isSubset(of: theirs.union(words(c.title)))
+        let time = s.seconds.flatMap { a in c.seconds.map { abs(a - $0) <= 6 } } ?? false
+        return sameName && sameArtist && time && !imitation(s, c)
+    }
+    /// Tributo, versión, karaoke…, que el original no dice ser.
+    static func imitation(_ s: Song, _ c: Candidate) -> Bool {
+        let theirs = all(c.title + " " + c.artist + " " + c.album).intersection(otherVersion)
+        return !theirs.subtracting(all(s.name + " " + s.album)).isEmpty
+    }
+
     static func judge(_ s: Song, _ found: [Candidate]) -> Verdict {
-        let ranked = found.map { ($0, score(s, $0)) }.sorted { $0.1 > $1.1 }
-        guard let best = ranked.first, best.1 >= 0.45 else { return .missing }
-        let next = ranked.dropFirst().first?.1 ?? 0
-        // Segura si se parece mucho y no hay otra casi igual.
-        if best.1 >= 0.8 && best.1 - next >= 0.05 || best.1 >= 0.95 { return .sure(best.0) }
+        if let best = found.first(where: { exact(s, $0) }) { return .sure(best) }
+        // Lo demás nunca se marca solo: se enseña para que lo decida él.
+        let ranked = found.map { ($0, score(s, $0) - (imitation(s, $0) ? 0.3 : 0)) }.sorted { $0.1 > $1.1 }
+        guard let top = ranked.first, top.1 >= 0.45 else { return .missing }
         return .doubtful(ranked.filter { $0.1 >= 0.45 }.prefix(3).map(\.0))
     }
 
     /// ¿Ya está en la biblioteca? Por nombre y artista, sin fijarse en mayúsculas ni signos.
     static func have(_ s: Song, in tracks: [Track]) -> Bool {
         let name = words(s.name), artist = words(s.artist)
-        return tracks.contains { t in overlap(name, words(t.title)) >= 0.99 && words(t.title).count <= name.count + 1 && (artist.isEmpty || overlap(artist, words(t.artist)) >= 0.5) }
+        return tracks.contains { t in name == words(t.title) && (artist.isEmpty || sameArtist(artist, t)) }
+    }
+    private static func sameArtist(_ artist: Set<String>, _ t: Track) -> Bool { max(overlap(artist, words(t.artist)), overlap(artist, words(t.album))) >= 0.5 }
+
+    /// Una que se le parece mucho: mismo nombre de otro artista, o casi el mismo nombre del mismo artista.
+    static func similar(_ s: Song, in tracks: [Track]) -> Track? {
+        let name = words(s.name), artist = words(s.artist)
+        guard !name.isEmpty else { return nil }
+        return tracks.first { t in
+            let theirs = words(t.title)
+            return name == theirs || overlap(name, theirs) >= 0.75 && (artist.isEmpty || sameArtist(artist, t))
+        }
     }
 
     /// Busca en YouTube Music sin cuenta, con el descargador. Unos diez segundos por canción.

@@ -107,7 +107,8 @@ final class Downloader: ObservableObject {
         return waiting.compactMap { job in
             guard let track = byID[job.file!] else { return nil }
             let tags = Guess.tags(job.source!, among: library.tracks.filter { $0.id != track.id })
-            return tags == track.tags ? nil : Proposal(job: job.id, track: track, tags: tags)
+            // También las que ya vienen bien de YouTube Music: así se repasan todas las bajadas.
+            return Proposal(job: job.id, track: track, tags: tags)
         }
     }
     /// «Déjalo como está».

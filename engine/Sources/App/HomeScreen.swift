@@ -146,9 +146,11 @@ struct TidySection: View {
                     if saving { ProgressView().controlSize(.small) }
                     if all.count > 1 { Button("Usar todas") { use(all) } }
                 }
-                // Con muchas de golpe, las demás van saliendo al resolver estas.
-                ForEach(all.prefix(4)) { row($0) }
-                if all.count > 4 { Text("Y \(all.count - 4) más").font(.callout).foregroundStyle(.secondary) }
+                // Todas, aunque sean muchas: con más de cinco se desplaza dentro.
+                if all.count > 5 {
+                    ScrollView { LazyVStack(alignment: .leading, spacing: 8) { ForEach(all) { row($0) } } }.frame(height: 300)
+                    Text("\(all.count) canciones por repasar").font(.callout).foregroundStyle(.secondary)
+                } else { ForEach(all) { row($0) } }
             }
             .padding(14).glass(18).disabled(saving)
         }
@@ -166,6 +168,11 @@ struct TidySection: View {
                 }
             }
             Spacer()
+            if let id = p.track.youtube, let url = URL(string: YouTubeLink.page(id)) {
+                Link(destination: url) { Image(systemName: "link") }.help("De dónde salió: \(url.absoluteString)")
+                    .contextMenu { Button("Copiar el enlace") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url.absoluteString, forType: .string) } }
+                    .accessibilityLabel("Abrir el vídeo de YouTube del que salió")
+            }
             Button("Usar") { use([p]) }.buttonStyle(.borderedProminent)
             Button("Cambiar…") { model.sheet = .edit(p.track, p.tags) }
             IconButton(symbol: "xmark", label: "Dejarla como está", size: 11) { downloader.settle(p.job) }
