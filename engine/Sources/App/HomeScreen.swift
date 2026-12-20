@@ -237,7 +237,14 @@ private struct TopList: View {
     let summary: Taste.Summary
     let period: Taste.Period
     var body: some View {
-        HStack(alignment: .top, spacing: 20) {
+        // Con la ventana estrecha, el resumen pasa debajo en vez de empujar hacia fuera.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 20) { list.frame(minWidth: 460); SummaryCard(summary: summary, period: period).frame(width: 230) }
+            VStack(alignment: .leading, spacing: 14) { list; SummaryCard(summary: summary, period: period).frame(maxWidth: 360) }
+        }
+    }
+
+    private var list: some View {
             VStack(spacing: 0) {
                 if rows.isEmpty {
                     Text(period == .week ? "Esta semana aún no has escuchado nada." : "Este mes aún no has escuchado nada.")
@@ -249,8 +256,6 @@ private struct TopList: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            SummaryCard(summary: summary, period: period).frame(width: 230)
-        }
     }
 }
 

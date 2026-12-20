@@ -258,10 +258,10 @@ struct TrackList: View {
     var body: some View { GeometryReader { g in content(g.frame(in: .global)) } }
 
     private func content(_ list: CGRect) -> some View {
-        // En qué listas está cada una, sin contar la que se está viendo.
+        // En qué listas está cada una, también la que se está viendo. La columna sale siempre que haya listas, para que no aparezca y desaparezca.
         var homes: [String: [Library.Playlist]] = [:]
-        for p in library.playlists where p.id != playlist { for id in Set(p.items) { homes[id, default: []].append(p) } }
-        let column: CGFloat? = tracks.contains { homes[$0.id] != nil } ? min(260, max(96, list.width * 0.22)) : nil
+        for p in library.playlists { for id in Set(p.items) { homes[id, default: []].append(p) } }
+        let column: CGFloat? = library.playlists.isEmpty ? nil : min(260, max(96, list.width * 0.22))
         return VStack(spacing: 0) {
         // 100 y 44: lo que hay en la fila antes del nombre (altavoz y carátula) y después del tiempo (icono de origen).
         SortBar(order: order, press: press, leading: edges.left + 100, trailing: edges.right + 44, lists: column).padding(.top, 8)
@@ -390,8 +390,24 @@ private struct ListLinks: View {
     private func row(_ n: Int) -> some View {
         HStack(spacing: 10) {
             ForEach(lists.prefix(n)) { ListLink(list: $0) }
-            if lists.count > n { Text("+\(lists.count - n)").foregroundStyle(.secondary).fixedSize() }
+            if lists.count > n { MoreLists(lists: lists) { "+\(lists.count - n)" } }
         }
+    }
+}
+
+/// «+3»: al pulsarlo salen todas las listas en las que está, y cada una se abre.
+private struct MoreLists: View {
+    let lists: [Library.Playlist]
+    let label: () -> String
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        Menu {
+            Section("Está en \(lists.count) listas") {
+                ForEach(lists) { list in Button(list.name) { model.search = ""; model.screen = .playlist(list.id) } }
+            }
+        } label: { Text(label()) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().foregroundStyle(.secondary)
+        .accessibilityLabel("Ver las \(lists.count) listas")
     }
 }
 
