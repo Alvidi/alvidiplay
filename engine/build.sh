@@ -10,8 +10,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 [ -n "${SOLO_PROBAR:-}" ] && echo "(sin cambiar tu app)"
 echo "Compilando AlvidiPlay…"
+# El modo DJ vive en ../DJKit (un paquete aparte que también compila solo); aquí entra en la misma app.
 xcrun swiftc -O -target "$(uname -m)-apple-macosx14.0" -module-name AlvidiPlay -module-cache-path build/cache \
-  $(find Sources -name '*.swift' | sort) -o "$APP/Contents/MacOS/AlvidiPlay"
+  $(find Sources ../DJKit/Sources/DJKit -name '*.swift' | sort) -o "$APP/Contents/MacOS/AlvidiPlay"
 
 if [ ! -f Resources/AppIcon.icns ]; then
   xcrun swift Tools/icono.swift build/AppIcon.iconset

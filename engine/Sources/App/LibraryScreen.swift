@@ -518,6 +518,7 @@ struct PlaylistScreen: View {
     let id: UUID
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
     /// nil: el orden puesto a mano.
     @State private var order: SortOrder?
     @State private var filter = ""
@@ -530,6 +531,11 @@ struct PlaylistScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 ScreenHeader(title: playlist.name, subtitle: countText(list), rename: { model.rename(playlist) }, cover: all) {
                     FilterField(prompt: "Buscar en la lista", text: $filter)
+                    Button {
+                        DJMode.shared.start(playlist.name, tracks: all, player: player)
+                    } label: { Label("Modo DJ", systemImage: "dial.medium.fill") }
+                        .disabled(!all.contains { $0.kind == .music })
+                        .help("Ordena la lista por ritmo y tono y la mezcla sola, sin cortes")
                     Menu {
                         PlaylistMenu(playlist: playlist)
                     } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Más")

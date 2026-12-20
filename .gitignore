@@ -4,6 +4,9 @@
 !/README.md
 !/engine/
 /engine/build/
+!/DJKit/
+/DJKit/.build/
+/DJKit/.swiftpm/
 .DS_Store
 DerivedData/
 xcuserdata/
