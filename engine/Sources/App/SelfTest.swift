@@ -43,6 +43,7 @@ enum SelfTest {
             try await playback(box)
             try await loudness(box)
             try await links(box, samples)
+            try await folders(box, samples)
             try await editing(box, samples)
         } catch { check(false, "error inesperado: \(error)") }
         print(failures == 0 ? "TODO BIEN" : "\(failures) FALLOS")
@@ -167,6 +168,40 @@ enum SelfTest {
         check(Groups.renamed("Dragon ball GT", from: "Dragon Ball", to: "Bola de Dragón") == "Bola de Dragón GT" && Groups.renamed("dragonball gt", from: "Dragon Ball GT", to: "DB") == "DB"
               && Groups.renamed("Arcane", from: "Dragon Ball", to: "X") == "Arcane", "cambia el nombre de un mundo entero")
         check(ideas("xyz") == [] && !ideas("Arcane").contains("arcane"), "no recomienda lo que no pega ni lo ya escrito")
+    }
+
+    /// Meter archivos del Mac y tener los vídeos en otra carpeta.
+    private static func folders(_ box: URL, _ samples: URL) async throws {
+        let fm = FileManager.default, root = box.appendingPathComponent("Carpetas"), films = box.appendingPathComponent("Mis vídeos"), from = box.appendingPathComponent("Fuera")
+        try fm.createDirectory(at: films, withIntermediateDirectories: true)
+        try fm.createDirectory(at: from.appendingPathComponent("Disco/Cara B"), withIntermediateDirectories: true)
+        let song = from.appendingPathComponent("suelta.m4a"), clip = from.appendingPathComponent("clip.mp4"), text = from.appendingPathComponent("nota.txt")
+        try fm.copyItem(at: samples.appendingPathComponent("a.m4a"), to: song)
+        try fm.copyItem(at: samples.appendingPathComponent("a.wav"), to: from.appendingPathComponent("Disco/Cara B/dentro.wav"))
+        try fm.copyItem(at: samples.appendingPathComponent("v.mp4"), to: clip)
+        try Data("hola".utf8).write(to: text)
+        try Data("portada".utf8).write(to: from.appendingPathComponent("Disco/portada.jpg"))
+        let library = Library(fixedRoot: root)
+        do { try library.useVideoFolder(root.appendingPathComponent("Música/Vídeos")); check(false, "no deja mezclar las carpetas") } catch { check(library.videoRoot == nil, "no deja mezclar las carpetas") }
+        try library.useVideoFolder(films)
+        let r = await library.importFiles([song, from.appendingPathComponent("Disco"), clip, text])
+        check(r.copied == 3 && r.odd == ["nota.txt"] && r.failed.isEmpty && r.ids == ["Música/suelta.m4a", "Música/dentro.wav", "Vídeo/clip.mp4"], "copia lo arrastrado y dice lo que no vale \(r)")
+        check(fm.fileExists(atPath: films.appendingPathComponent("clip.mp4").path) && !fm.fileExists(atPath: root.appendingPathComponent("Vídeo/clip.mp4").path) && fm.fileExists(atPath: song.path), "el vídeo va a su carpeta y el original se queda")
+        check(await wait { library.tracks.count == 3 } && library.videos.first?.url.path.hasPrefix(films.path) == true, "y salen en la biblioteca")
+        let again = await library.importFiles([song, films.appendingPathComponent("clip.mp4")])
+        check(again.copied == 0 && again.there == 2 && again.ids == ["Música/suelta.m4a", "Vídeo/clip.mp4"], "no copia dos veces lo mismo \(again)")
+        if let v = library.videos.first {
+            let added = v.added, list = library.addPlaylist("Con vídeo", items: [v.id])
+            let new = try await library.edit(v, tags: .init(title: "Otro", artist: "", album: ""))
+            check(new.id == "Vídeo/Otro.mp4" && fm.fileExists(atPath: films.appendingPathComponent("Otro.mp4").path), "editar un vídeo de la otra carpeta")
+            let away = box.appendingPathComponent("Desconectado")
+            try fm.moveItem(at: films, to: away); library.rescan(after: 0)
+            check(await wait { library.videos.isEmpty } && library.ready && library.music.count == 2, "sin el disco de los vídeos, la música sigue")
+            try fm.moveItem(at: away, to: films); library.rescan(after: 0)
+            check(await wait { library.videos.count == 1 } && library.videos.first?.added == added && library.playlists.first { $0.id == list }.map { library.tracks(in: $0).count } == 1, "y al volver está todo como estaba")
+        }
+        try library.useVideoFolder(nil)
+        check(await wait { library.videos.isEmpty } && library.music.count == 2 && fm.fileExists(atPath: films.appendingPathComponent("Otro.mp4").path), "volver a la de siempre no borra nada")
     }
 
     /// El enlace de YouTube de cada canción: se guarda al bajarla y sigue ahí después de editarla.

@@ -185,7 +185,7 @@ struct LibraryScreen: View {
             if all.isEmpty {
                 EmptyState(symbol: kind == .music ? "music.note.list" : "film.stack",
                            title: kind == .music ? "Aún no hay música" : "Aún no hay vídeos",
-                           text: "Pega un enlace en «Descargar» o mete tus archivos en la carpeta «\(kind == .music ? Library.musicFolder : Library.videoFolder)». Aparecerán aquí solos.")
+                           text: "Pega un enlace en «Descargar» o arrastra aquí tus archivos desde el Finder.")
             } else if list.isEmpty {
                 NothingFound(text: filter)
             } else if kind == .music {

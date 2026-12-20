@@ -8,8 +8,11 @@ final class Library: ObservableObject {
     nonisolated static let musicFolder = "Música"
     nonisolated static let videoFolder = "Vídeo"
     private static let rootKey = "carpetaBiblioteca"
+    private static let videoKey = "carpetaVideo"
 
     @Published private(set) var root: URL?
+    /// Si el vídeo va en otro sitio, cuál. Sin elegir, es la carpeta «Vídeo» de al lado de la música.
+    @Published private(set) var videoRoot: URL?
     @Published private(set) var tracks: [Track] = []
     @Published private(set) var folderMissing = false
     @Published private(set) var scanning = false
@@ -35,6 +38,7 @@ final class Library: ObservableObject {
             try? open(fixedRoot)
         } else {
             defaults = .standard
+            videoRoot = UserDefaults.standard.string(forKey: Self.videoKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
             if let path = UserDefaults.standard.string(forKey: Self.rootKey) {
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 // Si la carpeta no está (disco sin conectar, movida…) se avisa; no se crea otra vacía en su sitio.
@@ -49,7 +53,7 @@ final class Library: ObservableObject {
 
     /// Usa esta carpeta como biblioteca y crea dentro «Música» y «Vídeo» si faltan.
     func open(_ folder: URL) throws {
-        for name in [Self.musicFolder, Self.videoFolder] {
+        for name in videoRoot == nil ? [Self.musicFolder, Self.videoFolder] : [Self.musicFolder] {
             try FileManager.default.createDirectory(
                 at: folder.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: true)
         }
@@ -65,7 +69,66 @@ final class Library: ObservableObject {
     }
 
     func folder(for kind: Track.Kind) -> URL? {
-        root?.appendingPathComponent(kind == .music ? Self.musicFolder : Self.videoFolder, isDirectory: true)
+        if kind == .video, let videoRoot { return videoRoot }
+        return root?.appendingPathComponent(kind == .music ? Self.musicFolder : Self.videoFolder, isDirectory: true)
+    }
+
+    /// Pone los vídeos en otra carpeta (nil: la de siempre). No mueve ningún archivo.
+    func useVideoFolder(_ folder: URL?) throws {
+        guard let root else { return }
+        let usual = root.appendingPathComponent(Self.videoFolder, isDirectory: true)
+        var new = folder?.standardizedFileURL
+        if new?.path == usual.standardizedFileURL.path { new = nil }
+        if let new {
+            let a = new.resolvingSymlinksInPath().path + "/", b = root.appendingPathComponent(Self.musicFolder).resolvingSymlinksInPath().path + "/"
+            guard !a.hasPrefix(b), !b.hasPrefix(a) else { throw MediaFinisher.Failure("Esa carpeta se mezcla con la de la música. Elige otra.") }
+        } else {
+            try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+        }
+        videoRoot = new
+        defaults?.set(new?.path, forKey: Self.videoKey)
+        cache = cache.filter { !$0.key.hasPrefix(Self.videoFolder + "/") }
+        rescan(after: 0)
+    }
+
+    struct Imported: Sendable { var ids: [String] = [], copied = 0, there = 0, odd: [String] = [], failed: [String] = [] }
+
+    /// Copia archivos (o carpetas enteras) del Mac a la biblioteca: la música a su carpeta y el vídeo a la suya. Los originales no se tocan.
+    func importFiles(_ urls: [URL]) async -> Imported {
+        guard let music = folder(for: .music), let video = folder(for: .video) else { return Imported() }
+        let done = await Task.detached { Self.copy(urls, music: music, video: video) }.value
+        rescan(after: 0)
+        return done
+    }
+
+    nonisolated private static func copy(_ urls: [URL], music: URL, video: URL) -> Imported {
+        let fm = FileManager.default
+        var done = Imported(), files: [URL] = []
+        for url in urls {
+            if isFolder(url) {
+                let inside = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                // De una carpeta solo se coge lo que se puede reproducir: las portadas y demás no son un error.
+                files += (inside?.allObjects as? [URL] ?? []).filter { Track.kind(forExtension: $0.pathExtension) != nil && !isFolder($0) }
+                    .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            } else { files.append(url) }
+        }
+        for url in files {
+            guard let kind = Track.kind(forExtension: url.pathExtension) else { done.odd.append(url.lastPathComponent); continue }
+            let base = kind == .music ? music : video, top = kind == .music ? musicFolder : videoFolder
+            let real = url.resolvingSymlinksInPath().path, home = base.resolvingSymlinksInPath().path + "/"
+            if real.hasPrefix(home) { done.there += 1; done.ids.append(top + "/" + real.dropFirst(home.count)); continue }
+            let same = base.appendingPathComponent(url.lastPathComponent)
+            if fm.contentsEqual(atPath: url.path, andPath: same.path) { done.there += 1; done.ids.append(top + "/" + same.lastPathComponent); continue }
+            // Con nombre oculto hasta que está entero, para que no se lea a medias.
+            let temp = base.appendingPathComponent(".alvidiplay-\(UUID().uuidString)")
+            do {
+                try fm.copyItem(at: url, to: temp)
+                let final = MediaFinisher.freeURL(folder: base, name: url.deletingPathExtension().lastPathComponent, ext: url.pathExtension)
+                try fm.moveItem(at: temp, to: final)
+                done.copied += 1; done.ids.append(top + "/" + final.lastPathComponent)
+            } catch { try? fm.removeItem(at: temp); done.failed.append(url.lastPathComponent) }
+        }
+        return done
     }
 
     func moveToTrash(_ track: Track) throws {
@@ -253,13 +316,16 @@ final class Library: ObservableObject {
         guard Self.isFolder(root) else { folderMissing = true; tracks = []; stopWatching(); return }
         scanning = true
         defer { scanning = false }
-        let listing = await Task.detached { Self.list(root) }.value
+        let video = folder(for: .video) ?? root
+        let listing = await Task.detached { Self.list(root, video: video) }.value
         if Task.isCancelled { return }
         watch(listing.folders)
 
         let known = dates
         let present = Set(listing.files.map(\.id))
-        dates = dates.filter { present.contains($0.key) }
+        // Si el disco de los vídeos no está conectado, se guarda lo suyo para cuando vuelva.
+        let noVideo = !Self.isFolder(video)
+        dates = dates.filter { present.contains($0.key) || (noVideo && $0.key.hasPrefix(Self.videoFolder + "/")) }
         for file in listing.files where dates[file.id] == nil { dates[file.id] = file.arrived }
         if dates != known { save() }
 
@@ -291,11 +357,11 @@ final class Library: ObservableObject {
         let id: String, url: URL, kind: Track.Kind, modified: Date, arrived: Date, size: Int
     }
 
-    nonisolated private static func list(_ root: URL) -> (files: [File], folders: [URL]) {
+    nonisolated private static func list(_ root: URL, video: URL) -> (files: [File], folders: [URL]) {
         var files: [File] = []
         var folders = [root]
         for name in [musicFolder, videoFolder] {
-            let base = root.appendingPathComponent(name, isDirectory: true)
+            let base = name == videoFolder ? video : root.appendingPathComponent(name, isDirectory: true)
             folders.append(base)
             guard let walker = FileManager.default.enumerator(atPath: base.path) else { continue }
             while let relative = walker.nextObject() as? String {

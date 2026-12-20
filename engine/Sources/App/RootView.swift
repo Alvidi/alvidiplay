@@ -5,6 +5,7 @@ struct RootView: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var tool: DownloadTool
+    @State private var filesOver = false
 
     var body: some View {
         ZStack {
@@ -67,6 +68,13 @@ struct RootView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .acceptsFiles($filesOver) { urls in Task { await model.importFiles(urls) } }
+                .overlay {
+                    if filesOver || model.importing {
+                        Label(model.importing ? "Copiando…" : "Suelta para añadir", systemImage: "plus.circle.fill").font(.title2.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 24).padding(.vertical, 16).background(Theme.blue, in: Capsule()).shadow(radius: 14).allowsHitTesting(false)
+                    }
+                }
                 PlayerBar()
             }
             .padding(.vertical, 12)

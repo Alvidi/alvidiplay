@@ -112,6 +112,16 @@ private struct DragChip: View {
 }
 
 extension View {
+    /// Acepta archivos y carpetas arrastrados desde el Finder.
+    func acceptsFiles(_ over: Binding<Bool>, _ done: @escaping @MainActor ([URL]) -> Void) -> some View {
+        onDrop(of: [.fileURL], isTargeted: over) { _ in
+            let urls = NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            guard !urls.isEmpty else { return false }
+            Task { @MainActor in done(urls) }
+            return true
+        }
+    }
+
     /// Acepta canciones y vídeos arrastrados, en el orden en que venían.
     func acceptsTracks(_ over: Binding<Bool>, _ done: @escaping @MainActor ([String]) -> Void) -> some View {
         onDrop(of: [.alvidiTrack], isTargeted: over) { _ in

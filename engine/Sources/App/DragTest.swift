@@ -288,6 +288,28 @@ enum DragTest {
             (window.firstResponder as? NSTextView)?.insertText("zoo", replacementRange: NSRange(location: NSNotFound, length: 0))
             await pause(0.3)
         } else { check(false, "⌘F no lleva al buscador") }
+        // Archivos del Finder, soltados en medio de la biblioteca y de una lista.
+        if let source = model.library.music.first?.url {
+            let outside = FileManager.default.temporaryDirectory.appendingPathComponent("alvidiplay-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+            for (n, place) in [AppModel.Screen.music, .playlist(list)].enumerated() {
+                let file = outside.appendingPathComponent("Del Finder \(n)." + source.pathExtension)
+                try? FileManager.default.copyItem(at: source, to: file)
+                // Distinto por dentro, para que no cuente como repetido.
+                if let h = try? FileHandle(forWritingTo: file) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data([0, 0, 0, 9, 102, 114, 101, 101, UInt8(n)])); try? h.close() }
+                model.search = ""; model.screen = place
+                await pause(1)
+                let board = NSPasteboard(name: .drag)
+                board.clearContents(); board.writeObjects([file as NSURL])
+                await drop(board, fromTop: 420, x: 600)
+                await pause(2)
+                let id = "Música/" + file.lastPathComponent
+                check(model.library.tracks.contains { $0.id == id } && (model.library.playlists.first { $0.id == list }?.items.contains(id) ?? false) == (n == 1) && model.alert == nil,
+                      n == 0 ? "un archivo del Finder entra en la biblioteca" : "y en una lista abierta, también en ella")
+                check(FileManager.default.fileExists(atPath: file.path), "el original se queda en su sitio")
+            }
+            try? FileManager.default.removeItem(at: outside)
+        }
         check(!NSApp.isActive, "la prueba no se queda en primer plano" + (stole ? " (lo ha devuelto)" : ""))
         if let i = CommandLine.arguments.firstIndex(of: "--fotos"), i + 1 < CommandLine.arguments.count {
             await photos(model, window, host, list, URL(fileURLWithPath: CommandLine.arguments[i + 1]))

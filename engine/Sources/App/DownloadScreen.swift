@@ -183,9 +183,14 @@ struct OptionsScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ScreenHeader(title: "Opciones") { EmptyView() }
-                box("Carpeta de la biblioteca", "folder.fill", library.root?.path ?? "") {
+                box(library.videoRoot == nil ? "Carpeta de la biblioteca" : "Carpeta de la música", "folder.fill", library.root?.path ?? "") {
                     Button("Abrir") { if let r = library.root { NSWorkspace.shared.open(r) } }
                     Button("Cambiar…") { model.chooseFolder() }
+                }
+                box("Carpeta de los vídeos", "film", library.videoRoot?.path ?? "Junto a la música, en «\(Library.videoFolder)»") {
+                    if library.videoRoot != nil { Button("Junto a la música") { do { try library.useVideoFolder(nil) } catch { model.alert = error.localizedDescription } } }
+                    Button("Abrir") { if let r = library.folder(for: .video) { NSWorkspace.shared.open(r) } }
+                    Button("Cambiar…") { model.chooseVideoFolder() }
                 }
                 box("Igualar volumen", "speaker.wave.2.fill", loudness.on && loudness.pending > 0
                     ? "Midiendo \(loudness.pending) más…" : "Todas suenan igual de fuertes. No cambia tus archivos.") {

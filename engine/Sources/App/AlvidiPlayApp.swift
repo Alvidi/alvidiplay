@@ -46,6 +46,7 @@ final class AppModel: ObservableObject {
     let library: Library
     let player = Player()
     let browser = Browser()
+    @Published var importing = false
     private(set) lazy var agents = AgentDesk(self)
     private var watching: AnyCancellable?
     let tool: DownloadTool
@@ -200,6 +201,34 @@ final class AppModel: ObservableObject {
         } catch {
             alert = "No puedo usar esa carpeta: \(error.localizedDescription)"
         }
+    }
+
+    func chooseVideoFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Usar esta carpeta"
+        panel.message = "Elige dónde guardar los vídeos. Los que ya tengas no se mueven."
+        panel.directoryURL = library.folder(for: .video)?.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try library.useVideoFolder(url) } catch { alert = error.localizedDescription }
+    }
+
+    /// Lo soltado desde el Finder. Si hay una lista abierta, entra también en ella.
+    func importFiles(_ urls: [URL]) async {
+        var list: UUID?
+        if search.isEmpty, case .playlist(let id) = screen { list = id }
+        importing = true
+        let r = await library.importFiles(urls)
+        importing = false
+        if let list { library.add(r.ids, to: list) }
+        var say: [String] = []
+        if r.there > 0, list == nil { say.append(r.there == 1 ? "Este archivo ya está en tu biblioteca." : "\(r.there) archivos ya estaban en tu biblioteca.") }
+        if !r.odd.isEmpty { say.append("AlvidiPlay no puede reproducir: \(r.odd.prefix(5).joined(separator: ", "))\(r.odd.count > 5 ? " y \(r.odd.count - 5) más" : "").") }
+        if !r.failed.isEmpty { say.append("No he podido copiar: \(r.failed.prefix(5).joined(separator: ", "))\(r.failed.count > 5 ? " y \(r.failed.count - 5) más" : "").") }
+        if r.ids.isEmpty, say.isEmpty { say.append("Ahí no hay música ni vídeos.") }
+        if !say.isEmpty { alert = say.joined(separator: "\n") }
     }
 
     func rename(_ list: Library.Playlist) { sheet = .rename(list.name) { [library] new in library.update(list.id) { $0.name = new } } }
