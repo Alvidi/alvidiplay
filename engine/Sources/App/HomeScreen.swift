@@ -50,13 +50,13 @@ private struct TileRow: View {
     let tracks: [Track]
     @State private var width: CGFloat = 800
     var body: some View {
-        let n = max(2, Int((width + 16) / (140 + 16))), side = (width - CGFloat(n - 1) * 16) / CGFloat(n)
-        HStack(alignment: .top, spacing: 16) {
-            ForEach(tracks.prefix(n)) { Tile(track: $0, list: tracks).frame(width: max(side, 10)) }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, new in width = new } } }
+        let n = max(2, Int((width + 16) / (140 + 16))), side = max((width - CGFloat(n - 1) * 16) / CGFloat(n), 10)
+        // La fila va encima de un hueco que no depende de ella: si contara para el ancho, al encoger la ventana empujaría todo hacia fuera.
+        Color.clear.frame(maxWidth: .infinity).frame(height: side + 48)
+            .background { GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, new in width = new } } }
+            .overlay(alignment: .topLeading) {
+                HStack(alignment: .top, spacing: 16) { ForEach(tracks.prefix(n)) { Tile(track: $0, list: tracks).frame(width: side) } }.fixedSize()
+            }
     }
 }
 

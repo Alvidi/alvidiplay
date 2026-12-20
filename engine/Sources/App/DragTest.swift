@@ -71,6 +71,18 @@ enum DragTest {
         check(model.screen == .home, "se abre en Inicio")
         await pause(1)
         if let i = CommandLine.arguments.firstIndex(of: "--fotos"), i + 1 < CommandLine.arguments.count { check(await home(model, window, host, URL(fileURLWithPath: CommandLine.arguments[i + 1])), "usar y descartar propuestas") }
+        // Al encoger la ventana nada puede empujar hacia fuera: si algo no cabe, la barra de la izquierda se corta.
+        var left: CGFloat?
+        for screen in [AppModel.Screen.music, .home, .videos, .download, .options] {
+            model.screen = screen
+            for width in [1120.0, 860, 1000] {
+                window.setContentSize(NSSize(width: width, height: 740)); await pause(0.6)
+                let x = all(host).compactMap { $0 as? NSTextField }.map { $0.convert($0.bounds, to: nil).minX }.min() ?? -1
+                if left == nil { left = x }
+                check(abs(x - left!) < 1 && abs(host.frame.width - width) < 1, "\(screen) cabe en \(Int(width)): ocupa \(Int(host.frame.width))")
+            }
+        }
+        window.setContentSize(NSSize(width: 1120, height: 740))
         model.screen = .music
         await pause(2)
         for p in model.library.playlists { model.library.removePlaylist(p.id) }
