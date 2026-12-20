@@ -6,12 +6,12 @@ import WebKit
 /// Todo lo que comparte la app.
 @MainActor
 final class AppModel: ObservableObject {
-    enum Screen: Hashable { case music, videos, playlist(UUID), browse, download, options }
+    enum Screen: Hashable { case home, music, videos, playlist(UUID), browse, download, options }
     enum Sheet: Identifiable {
-        case edit(Track), newPlaylist([String]), rename(String, (String) -> Void)
+        case edit(Track, TagEditor.Tags? = nil), newPlaylist([String]), rename(String, (String) -> Void)
         var id: String {
             switch self {
-            case .edit(let t): "editar" + t.id
+            case .edit(let t, _): "editar" + t.id
             case .newPlaylist: "lista"
             case .rename: "nombre"
             }
@@ -19,7 +19,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Qué se está viendo: una pantalla y, dentro, quizá solo un grupo.
-    struct Place: Equatable { var screen = Screen.music; var group: String? }
+    struct Place: Equatable { var screen = Screen.home; var group: String? }
     @Published private var place = Place()
     @Published private var past: [Place] = []
     @Published private var future: [Place] = []
@@ -53,6 +53,7 @@ final class AppModel: ObservableObject {
     let downloader: Downloader
     let loudness: LoudnessStore
     let equalizer: EqualizerStore
+    let listening: Listening
     private var keys: Any?
     private var gestures: Any?
     private var slide = CGSize.zero, slid = false
@@ -70,6 +71,8 @@ final class AppModel: ObservableObject {
         tool = DownloadTool(binary: fake)
         downloader = Downloader(library: library, tool: tool)
         loudness = LoudnessStore(library: library)
+        listening = Listening(library: library)
+        player.heard = { [listening] in listening.add($0) }
         equalizer = EqualizerStore(defaults: fixed == nil ? .standard : nil)
         equalizer.spectrum = { [loudness] in loudness.level($0)?.spectrum }
         equalizer.changed = { [player] in player.updateGain() }
@@ -117,10 +120,20 @@ final class AppModel: ObservableObject {
     }
 
     /// Enseña el vídeo en el YouTube de dentro de la app.
-    func openYouTube(_ video: String) {
+    func openYouTube(_ video: String) { if let url = URL(string: YouTubeLink.page(video)) { openYouTube(url) } }
+    func openYouTube(_ url: URL) {
         search = ""; nowPlayingOpen = false
-        browser.open(video: video)
+        browser.open(url)
         screen = .browse
+    }
+
+    /// Acepta las propuestas de nombre, artista y grupo.
+    func tidy(_ all: [Downloader.Proposal]) async {
+        var failed: [String] = []
+        for p in all {
+            do { player.replace(p.track.id, with: try await library.edit(p.track, tags: p.tags)) } catch { failed.append(p.track.title) }
+        }
+        if !failed.isEmpty { alert = "No he podido cambiar: " + failed.joined(separator: ", ") }
     }
 
     // MARK: Atrás y adelante
@@ -305,6 +318,7 @@ struct AlvidiPlayApp: App {
                 .environmentObject(model.downloader)
                 .environmentObject(model.loudness)
                 .environmentObject(model.equalizer)
+                .environmentObject(model.listening)
                 .frame(minWidth: 860, minHeight: 560)
                 .tint(Theme.blue)
         }

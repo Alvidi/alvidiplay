@@ -22,7 +22,7 @@ struct RootView: View {
         } message: { Text(model.alert ?? "") }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .edit(let track): EditSheet(track: track)
+            case .edit(let track, let idea): EditSheet(track: track, idea: idea)
             case .newPlaylist(let ids): NameSheet(heading: "Lista nueva", button: "Crear", name: "") { model.screen = .playlist(library.addPlaylist($0, items: ids)) }
             case .rename(let name, let done): NameSheet(heading: "Cambiar nombre", button: "Guardar", name: name, done: done)
             }
@@ -61,6 +61,7 @@ struct RootView: View {
                 Group {
                     if !model.search.isEmpty { SearchScreen() } else {
                     switch model.screen {
+                    case .home: HomeScreen()
                     case .music: LibraryScreen(kind: .music).id(Track.Kind.music)
                     case .videos: LibraryScreen(kind: .video).id(Track.Kind.video)
                     case .playlist(let id): PlaylistScreen(id: id).id(id)
@@ -136,10 +137,11 @@ struct Sidebar: View {
             .padding(.bottom, 12)
             // ⌘F va al buscador de la pantalla; donde no hay, a este.
             .onChange(of: model.findPressed) { _, _ in
-                if !model.search.isEmpty || [.browse, .download, .options].contains(model.screen) { searching = true }
+                if !model.search.isEmpty || [.home, .browse, .download, .options].contains(model.screen) { searching = true }
             }
 
-            heading("Biblioteca")
+            SidebarRow(screen: .home, title: "Inicio", symbol: "house")
+            heading("Biblioteca").padding(.top, 14)
             SidebarRow(screen: .music, title: "Música", symbol: "music.note", count: library.music.count)
             SidebarRow(screen: .videos, title: "Vídeos", symbol: "play.rectangle", count: library.videos.count)
             heading("YouTube").padding(.top, 14)

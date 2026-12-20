@@ -51,6 +51,10 @@ struct DownloadJob: Identifiable, Codable {
     var step = ""
     var state: State = .waiting
     var log = ""
+    /// Lo que cuenta YouTube, el archivo que ha quedado y si ya está ordenado (para proponer nombre, artista y grupo).
+    var source: Guess.Source?
+    var file: String?
+    var tidied: Bool?
     var active: Bool { state == .waiting || state == .downloading || state == .finishing }
 }
 
@@ -86,7 +90,28 @@ final class Downloader: ObservableObject {
         waits = [tool.$status.map { _ in () }.eraseToAnyPublisher(), library.$root.map { _ in () }.eraseToAnyPublisher()]
             .map { $0.receive(on: DispatchQueue.main).sink { [weak self] in MainActor.assumeIsolated { self?.loadHistory(); self?.pump() } } }
         loadHistory()
+        // Editar lo bajado, desde donde sea, es ordenarlo.
+        library.edited.append { [weak self] old, new in
+            guard let self, self.jobs.contains(where: { $0.file == old }) else { return }
+            for i in self.jobs.indices where self.jobs[i].file == old { self.jobs[i].file = new; self.jobs[i].tidied = true }
+            self.saveHistory()
+        }
     }
+
+    /// Lo bajado que se podría ordenar mejor, con la propuesta.
+    struct Proposal: Identifiable { let job: UUID, track: Track, tags: TagEditor.Tags; var id: UUID { job } }
+    var proposals: [Proposal] {
+        let waiting = jobs.filter { $0.state == .done && $0.tidied != true && $0.file != nil && $0.source != nil }
+        guard !waiting.isEmpty else { return [] }
+        let byID = Dictionary(library.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return waiting.compactMap { job in
+            guard let track = byID[job.file!] else { return nil }
+            let tags = Guess.tags(job.source!, among: library.tracks.filter { $0.id != track.id })
+            return tags == track.tags ? nil : Proposal(job: job.id, track: track, tags: tags)
+        }
+    }
+    /// «Déjalo como está».
+    func settle(_ id: UUID) { update(id) { $0.tidied = true }; saveHistory() }
 
     @discardableResult
     func add(_ text: String, mode: DownloadMode, quality: Int = 1080) -> Int {
@@ -277,9 +302,10 @@ final class Downloader: ObservableObject {
             let files = try FileManager.default.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil)
             let media = files.filter { Track.kind(forExtension: $0.pathExtension) != nil }
             guard !media.isEmpty else { return await fail(job.id, .other("La descarga ha terminado sin dejar ningún archivo.")) }
-            let info = Self.info(files, video: job.video)
-            _ = try await MediaFinisher.finish(media, mode: job.mode, info: info, into: target)
-            update(job.id) { $0.state = .done; $0.title = info.title }
+            let info = Self.info(files, video: job.video), source = Self.source(files)
+            let final = try await MediaFinisher.finish(media, mode: job.mode, info: info, into: target)
+            update(job.id) { $0.state = .done; $0.title = info.title; $0.source = source
+                $0.file = (job.mode.kind == .music ? Library.musicFolder : Library.videoFolder) + "/" + final.lastPathComponent }
             youtubeChanged = false
             strikes = 0
             library.rescan()
@@ -303,6 +329,15 @@ final class Downloader: ObservableObject {
             youtubeChanged = true
             await tool.checkForUpdate(force: true)
         }
+    }
+
+    nonisolated static func source(_ files: [URL]) -> Guess.Source? {
+        files.first { $0.lastPathComponent.hasSuffix(".info.json") }.flatMap { try? Data(contentsOf: $0) }.flatMap(source)
+    }
+    nonisolated static func source(_ json: Data) -> Guess.Source? {
+        struct Details: Decodable { let title: String?, track: String?, artist: String?, album: String?, channel: String?, uploader: String?, tags: [String]? }
+        guard let d = try? JSONDecoder().decode(Details.self, from: json), let title = d.title else { return nil }
+        return .init(title: title, channel: d.channel ?? d.uploader ?? "", track: d.track, artist: d.artist, album: d.album, tags: Array((d.tags ?? []).prefix(40)))
     }
 
     nonisolated static func info(_ files: [URL], video: String) -> MediaFinisher.Info {

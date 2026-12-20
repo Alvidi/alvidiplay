@@ -64,6 +64,7 @@ final class Player: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, t.isNumeric, one === self.av else { return }
                     self.clock.time = t.seconds
+                    self.listen(t.seconds)
                     self.fadeIfNear()
                 }
             })
@@ -85,6 +86,18 @@ final class Player: ObservableObject {
             }
         })
         if remote { setUpMediaKeys() }
+    }
+
+    /// Se ha escuchado de verdad: medio minuto, o la mitad si es corta. Saltar por la canción no cuenta.
+    var heard: (Track) -> Void = { _ in }
+    private var ear: (item: ObjectIdentifier?, last: Double, sum: Double, told: Bool) = (nil, 0, 0, false)
+    private func listen(_ t: Double) {
+        guard let track = current, let item = av.currentItem.map(ObjectIdentifier.init) else { return }
+        // Al repetirla, otra escucha.
+        if ear.item != item || (ear.told && t < 1) { ear = (item, t, 0, false) }
+        if playing, t > ear.last, t - ear.last < 1 { ear.sum += t - ear.last }
+        ear.last = t
+        if !ear.told, ear.sum >= min(30, max(track.duration * 0.5, 1)) { ear.told = true; heard(track) }
     }
 
     // MARK: Órdenes
@@ -224,7 +237,17 @@ final class Player: ObservableObject {
             if let sound = try? await item.asset.loadTracks(withMediaType: .audio).first, let mix = Equalizer.mix(sound, p) {
                 item.audioMix = mix
                 // Si ya estaba sonando, lo que hay en camino aún no ha pasado por él: mejor un instante flojo que uno fuerte.
-                if sounding { try? await Task.sleep(nanoseconds: 300_000_000) }
+                if sounding {
+                    var tries = 0
+                    while p.frames == 0, item === av.currentItem || item === spare.currentItem {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        guard playing else { continue }
+                        tries += 1
+                        // A veces macOS no hace caso a la primera si ya estaba sonando: se le vuelve a dar.
+                        if tries % 10 == 0, let again = Equalizer.mix(sound, p) { item.audioMix = again }
+                    }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
                 if let i = hooks.firstIndex(where: { $0.item === item }) { hooks[i].leads = true }
             } else { hooks.removeAll { $0.item === item } }
             setVolume()

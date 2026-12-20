@@ -40,13 +40,13 @@ enum DragTest {
     private static func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
 
     /// Altura a la que cae la primera lista en la barra de la izquierda.
-    private static let firstList: CGFloat = 335
+    private static let firstList: CGFloat = 373
 
     static func run() async -> Bool {
         let model = AppModel()
         guard CommandLine.arguments.contains("--carpeta") else { print("Falta --carpeta"); return false }
         let root = RootView().environmentObject(model).environmentObject(model.library).environmentObject(model.player)
-            .environmentObject(model.tool).environmentObject(model.downloader).environmentObject(model.loudness).environmentObject(model.equalizer)
+            .environmentObject(model.tool).environmentObject(model.downloader).environmentObject(model.loudness).environmentObject(model.equalizer).environmentObject(model.listening)
         let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 1120, height: 740), styleMask: [.borderless], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: root)
         window.contentView = host
@@ -66,7 +66,13 @@ enum DragTest {
             MainActor.assumeIsolated { stole = true; NSApp.deactivate(); front?.activate() }
         }
         defer { NotificationCenter.default.removeObserver(watch) }
-        await pause(3)
+        var ok = true
+        func check(_ good: Bool, _ what: String) { print((good ? "bien   " : "FALLA  ") + what); ok = ok && good }
+        check(model.screen == .home, "se abre en Inicio")
+        await pause(1)
+        if let i = CommandLine.arguments.firstIndex(of: "--fotos"), i + 1 < CommandLine.arguments.count { check(await home(model, window, host, URL(fileURLWithPath: CommandLine.arguments[i + 1])), "usar y descartar propuestas") }
+        model.screen = .music
+        await pause(2)
         for p in model.library.playlists { model.library.removePlaylist(p.id) }
         let list = model.library.addPlaylist("Prueba")
         await pause(1)
@@ -108,8 +114,6 @@ enum DragTest {
         }
         func inList() -> [String] { model.library.playlists.first { $0.id == list }.map { model.library.tracks(in: $0).map(\.title) } ?? [] }
 
-        var ok = true
-        func check(_ good: Bool, _ what: String) { print((good ? "bien   " : "FALLA  ") + what); ok = ok && good }
         let titles = model.library.music.map(\.title)
         guard titles.count > 4 else { print("hacen falta canciones"); return false }
         if let b = await items([2]) { await drop(b, fromTop: firstList) }
@@ -318,6 +322,27 @@ enum DragTest {
         return ok
     }
 
+    private static func home(_ model: AppModel, _ window: NSWindow, _ host: NSView, _ folder: URL) async -> Bool {
+        func shoot(_ name: String) async {
+            await pause(2)
+            host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        await shoot("20-inicio")
+        window.setContentSize(NSSize(width: 1120, height: 1300)); await shoot("21-inicio-entero")
+        window.setContentSize(NSSize(width: 860, height: 560)); await shoot("22-inicio-pequeno")
+        window.setContentSize(NSSize(width: 1120, height: 740))
+        model.screen = .download; await shoot("23-por-ordenar")
+        let all = model.downloader.proposals
+        if all.count > 1 {
+            await model.tidy([all[0]]); model.downloader.settle(all[1].job); await pause(1)
+            return model.downloader.proposals.count == all.count - 2 && model.library.tracks.contains { $0.tags == all[0].tags }
+        }
+        return true
+    }
+
     /// Retrata las pantallas principales para poder revisarlas sin mirar el monitor.
     private static func photos(_ model: AppModel, _ window: NSWindow, _ host: NSView, _ list: UUID, _ folder: URL) async {
         func shoot(_ name: String, _ view: NSView? = nil) async {
@@ -338,6 +363,7 @@ enum DragTest {
             }
             model.screen = .browse; await pause(8); await page("16-youtube")
             model.openYouTube("jNQXAC9IVRw"); await pause(8); await page("17-video")
+            if let idea = Taste.ideas(model.library.tracks, model.listening.plays, turn: 0).first { model.openYouTube(idea.url); await pause(9); await page("24-mezcla") }
             let menu = NSHostingView(rootView: GrabMenu(quality: .constant(2160), before: nil) { _ in }.environmentObject(model.tool))
             menu.appearance = NSAppearance(named: .darkAqua); menu.wantsLayer = true; menu.layer?.backgroundColor = NSColor.darkGray.cgColor
             menu.frame.size = menu.fittingSize

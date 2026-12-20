@@ -42,6 +42,8 @@ enum SelfTest {
             try await downloads(box, samples)
             try await playback(box)
             equalizer()
+            guesses()
+            await habits(box, samples)
             try await loudness(box)
             try await links(box, samples)
             try await folders(box, samples)
@@ -363,6 +365,68 @@ enum SelfTest {
             check(!player.fading && player.av.rate == 0 && player.av.volume == 0.01, "pausar a mitad no deja nada sonando")
             player.fadeSeconds = { 0 }; player.volume = 0; player.stop()
         } else { check(false, "faltan canciones para el fundido") }
+    }
+
+    private static func guesses() {
+        func song(_ title: String, _ artist: String, _ group: String) -> Track {
+            let name = "Música/" + title + ".m4a"
+            return Track(id: name, url: URL(fileURLWithPath: "/nada/" + name), kind: .music, title: title, artist: artist, album: group, duration: 60, added: .distantPast)
+        }
+        let mine = [song("A", "John Williams", "Star Wars"), song("B", "John Williams", "Star Wars"), song("C", "John Williams", "Star Wars"), song("D", "Samuel Kim Music", "Arcane"), song("E", "Otro", "Dragon Ball GT")]
+        func say(_ s: Guess.Source, _ title: String, _ artist: String, _ group: String, _ what: String, among: [Track]? = nil) {
+            let t = Guess.tags(s, among: among ?? mine)
+            check(t == .init(title: title, artist: artist, album: group), "propone \(what)" + (t == .init(title: title, artist: artist, album: group) ? "" : ": \(t)"))
+        }
+        say(.init(title: "Duel", channel: "Un canal", tags: ["star", "wars", "score"]), "Duel", "John Williams", "Star Wars", "el grupo por las etiquetas y su artista de siempre")
+        say(.init(title: "Star Wars Trap Remix", channel: "Trap Nation", tags: ["star wars"]), "Star Wars Trap Remix", "Trap Nation", "Star Wars", "el canal si es una versión")
+        say(.init(title: "Linkin Park - Numb (Official Music Video) [4K]", channel: "Linkin Park", tags: ["numb"]), "Numb", "Linkin Park", "", "artista y canción, sin inventar grupo")
+        say(.init(title: "Disposal Unit", channel: "X - Topic", track: "Disposal Unit", artist: "Jesper Kyd", album: "Darktide (Original Soundtrack)"), "Disposal Unit", "Jesper Kyd", "Darktide", "el grupo por la banda sonora")
+        say(.init(title: "Test Drive (How to Train Your Dragon Theme)", channel: "Pianista"), "Test Drive", "Pianista", "How to Train Your Dragon", "un grupo nuevo", among: [])
+        say(.init(title: "Hit 'Em High", channel: "DJ", tags: ["a", "b", "c", "d", "dragon ball gt busta"]), "Hit 'Em High", "DJ", "", "nada por una etiqueta suelta")
+        say(.init(title: "", channel: ""), "", "", "", "nada sin datos")
+    }
+
+    /// Escuchas, ideas y orden de lo descargado.
+    private static func habits(_ box: URL, _ samples: URL) async {
+        let root = box.appendingPathComponent("habitos"), library = Library(fixedRoot: root)
+        for n in ["uno", "dos", "tres"] { try? FileManager.default.copyItem(at: samples.appendingPathComponent("a.m4a"), to: root.appendingPathComponent("Música/\(n).m4a")) }
+        library.rescan()
+        guard await wait(until: { library.tracks.count == 3 }), let one = library.tracks.first(where: { $0.title == "uno" }), let two = library.tracks.first(where: { $0.title == "dos" }) else { return check(false, "faltan canciones") }
+        let listening = Listening(library: library), player = Player(remote: false)
+        player.volume = 0; player.heard = { listening.add($0) }
+        player.play(one, in: [one])
+        check(await wait(6) { listening.plays[one.id] != nil }, "apunta lo que se escucha")
+        player.stop()
+        player.play(two, in: [two]); player.seek(to: 1.7)
+        _ = await wait(1.5) { false }
+        check(listening.plays[two.id] == nil && listening.plays[one.id]?.count == 1, "saltar por la canción no cuenta")
+        player.stop()
+        listening.add(one); listening.add(two, at: Date().addingTimeInterval(60))
+        check(Taste.recent(library.tracks, listening.plays).map(\.id) == [two.id, one.id] && Taste.favorites(library.tracks, listening.plays).map(\.id) == [one.id], "recientes y favoritas")
+        if let new = try? await library.edit(one, tags: .init(title: "Nueva", artist: "Alguien & Cía", album: "Mundo")) {
+            check(listening.plays[new.id]?.count == 2 && listening.plays[one.id] == nil, "al cambiar el nombre no se pierden las escuchas")
+            check(Listening(library: library).plays == listening.plays, "y quedan guardadas")
+            var linked = new; linked.youtube = "jNQXAC9IVRw"
+            let ideas = Taste.ideas([linked, two], listening.plays, turn: 3)
+            check(ideas.map(\.url.absoluteString) == ["https://www.youtube.com/watch?v=jNQXAC9IVRw&list=RDjNQXAC9IVRw", "https://www.youtube.com/results?search_query=Mundo%20m%C3%BAsica", "https://www.youtube.com/results?search_query=Alguien%20%26%20C%C3%ADa"], "ideas para descubrir \(ideas.map(\.url.absoluteString))")
+            check(ideas.allSatisfy { Browser.stays($0.url) }, "que se abren dentro de la app")
+        } else { check(false, "editar") }
+    }
+
+    /// Cada propuesta se hace como si esa canción aún no estuviera.
+    static func proposals(_ folder: URL, _ files: [URL]) async {
+        let library = Library(fixedRoot: folder)
+        _ = await wait(20) { library.scanned }
+        var hits = 0, total = 0
+        for file in files {
+            guard let source = (try? Data(contentsOf: file)).flatMap(Downloader.source) else { continue }
+            let id = file.deletingPathExtension().lastPathComponent
+            let mine = library.tracks.first { $0.youtube?.contains(id) == true }
+            let t = Guess.tags(source, among: library.tracks.filter { $0.id != mine?.id }), alone = Guess.tags(source, among: [])
+            if let mine { total += 1; if Groups.key(mine.album) == Groups.key(t.album) { hits += 1 } }
+            print("YouTube:  \(source.title) | \(source.channel)\n  suyo:   \(mine?.title ?? "-") | \(mine?.artist ?? "-") | \(mine?.album ?? "-")\n  digo:   \(t.title) | \(t.artist) | \(t.album)\n  de cero: \(alone.title) | \(alone.artist) | \(alone.album)")
+        }
+        print("grupo acertado: \(hits) de \(total)")
     }
 
     private static func equalizer() {

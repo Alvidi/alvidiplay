@@ -48,8 +48,7 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         opened = true; problem = nil
         web.load(URLRequest(url: Self.home))
     }
-    func open(video: String) {
-        guard let url = URL(string: YouTubeLink.page(video)) else { return }
+    func open(_ url: URL) {
         opened = true; problem = nil
         web.load(URLRequest(url: url))
     }

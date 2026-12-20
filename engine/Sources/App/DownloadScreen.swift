@@ -44,6 +44,7 @@ struct DownloadScreen: View {
             if tool.status != .ready { InstallCard() }
             SlowDownCard()
 
+            TidySection()
             if downloader.jobs.isEmpty {
                 EmptyState(symbol: "arrow.down.circle", title: "Nada descargándose",
                            text: "El sonido va a la carpeta «Música» y los vídeos a «Vídeo».")

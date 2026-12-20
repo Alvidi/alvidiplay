@@ -23,6 +23,8 @@ final class Library: ObservableObject {
     private var dates: [String: Date] = [:]
 
     @Published var saveError: String?
+    /// Avisa de cada edición: cómo se llamaba el archivo y cómo se llama ahora (puede ser igual).
+    var edited: [(String, String) -> Void] = []
 
     /// Ya se ha leído la carpeta entera al menos una vez.
     private(set) var scanned = false
@@ -177,6 +179,7 @@ final class Library: ObservableObject {
         overrides[id] = nil
         if !track.writable { overrides[id] = Override(title: tags.title, artist: tags.artist, album: tags.album) }
         save()
+        edited.forEach { $0(track.id, id) }
 
         var changed = Track(id: id, url: final, kind: track.kind, title: tags.title, artist: tags.artist, album: tags.album,
                             youtube: track.youtube, duration: track.duration, added: track.added, modified: Date())

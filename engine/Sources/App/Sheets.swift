@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 /// Editar una canción o un vídeo.
 struct EditSheet: View {
     let track: Track
+    /// Con qué rellenar la ficha, si hay una propuesta.
+    var idea: TagEditor.Tags?
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
@@ -88,7 +90,8 @@ struct EditSheet: View {
         .frame(width: 600)
         .interactiveDismissDisabled(saving)
         .task {
-            title = track.title; artist = track.artist; album = track.album
+            let start = idea ?? track.tags
+            title = start.title; artist = start.artist; album = start.album
             preview = await ArtworkStore.shared.image(for: track, pixels: 480)
         }
     }

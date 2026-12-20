@@ -20,6 +20,13 @@ if CommandLine.arguments.dropFirst().first == "pruebas" {
         exit(0)
     }
     RunLoop.main.run()
+} else if CommandLine.arguments.count > 3, CommandLine.arguments[1] == "propuestas" {
+    // «AlvidiPlay propuestas CARPETA FICHA…»: qué propondría con cada ficha de yt-dlp (.info.json). Solo lee.
+    Task { @MainActor in
+        await SelfTest.proposals(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true), CommandLine.arguments.dropFirst(3).map { URL(fileURLWithPath: $0) })
+        exit(0)
+    }
+    RunLoop.main.run()
 } else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "ecualizador" {
     // «AlvidiPlay ecualizador ARCHIVO…»: qué haría el automático con cada uno y cómo queda. Solo lee.
     Task { @MainActor in
