@@ -367,19 +367,6 @@ enum DragTest {
             try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
         }
         await shoot("20-inicio")
-        for (n, account) in [YouTubeAccount(file: nil), FakeYouTube.account(ready: true), FakeYouTube.account(ready: true, connected: true)].enumerated() {
-            let sync = ListSync(library: model.library, account: account)
-            if n == 2 { await sync.look() }
-            let view = NSHostingView(rootView: SyncSheet(sync: sync, account: account))
-            view.appearance = NSAppearance(named: .darkAqua); view.wantsLayer = true; view.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
-            view.frame.size = view.fittingSize
-            window.contentView?.addSubview(view); await pause(1.5); view.frame.size = view.fittingSize; await pause(0.5)
-            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("26-sincronizar-\(n).png"))
-            }
-            view.removeFromSuperview()
-        }
         window.setContentSize(NSSize(width: 1120, height: 1300)); await shoot("21-inicio-entero")
         window.setContentSize(NSSize(width: 860, height: 560)); await shoot("22-inicio-pequeno")
         window.setContentSize(NSSize(width: 1120, height: 740))

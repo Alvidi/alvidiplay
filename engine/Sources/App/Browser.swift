@@ -133,7 +133,6 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
 
 struct BrowserScreen: View {
     @ObservedObject var browser: Browser
-    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -146,7 +145,6 @@ struct BrowserScreen: View {
                 Picker("Página", selection: Binding(get: { browser.site }, set: { browser.go($0) })) { ForEach(Browser.Site.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
-                Button("Sincronizar listas…") { model.sheet = .sync }
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(WindowBar())

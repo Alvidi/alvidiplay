@@ -24,7 +24,6 @@ struct RootView: View {
             switch sheet {
             case .edit(let track, let idea): EditSheet(track: track, idea: idea)
             case .newPlaylist(let ids): NameSheet(heading: "Lista nueva", button: "Crear", name: "") { model.screen = .playlist(library.addPlaylist($0, items: ids)) }
-            case .sync: SyncSheet(sync: model.sync, account: model.sync.account)
             case .rename(let name, let done): NameSheet(heading: "Cambiar nombre", button: "Guardar", name: name, done: done)
             }
         }

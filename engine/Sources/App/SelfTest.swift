@@ -6,11 +6,11 @@ import ImageIO
 @MainActor
 enum SelfTest {
     private static var failures = 0
-    static func check(_ ok: Bool, _ what: String) {
+    private static func check(_ ok: Bool, _ what: String) {
         print((ok ? "bien   " : "FALLA  ") + what)
         if !ok { failures += 1 }
     }
-    static func wait(_ seconds: Double = 15, until done: () -> Bool) async -> Bool {
+    private static func wait(_ seconds: Double = 15, until done: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end { if done() { return true }; try? await Task.sleep(nanoseconds: 100_000_000) }
         return done()
@@ -44,7 +44,6 @@ enum SelfTest {
             equalizer()
             guesses()
             await habits(box, samples)
-            try await syncing(box, samples)
             try await loudness(box)
             try await links(box, samples)
             try await folders(box, samples)

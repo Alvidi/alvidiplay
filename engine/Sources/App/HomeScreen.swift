@@ -20,7 +20,6 @@ struct HomeScreen: View {
                     VStack(alignment: .leading, spacing: 28) {
                         TidySection()
                         part("YouTube Music") {
-                            Button("Sincronizar listas…") { model.sheet = .sync }
                             Button("Abrir") { model.screen = .browse }
                         }
                         if !ideas.isEmpty { section("Para descubrir", more: { turn += 1 }) {
