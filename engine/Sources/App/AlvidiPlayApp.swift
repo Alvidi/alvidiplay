@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
     let tool: DownloadTool
     let downloader: Downloader
     let loudness: LoudnessStore
+    let equalizer: EqualizerStore
     private var keys: Any?
     private var gestures: Any?
     private var slide = CGSize.zero, slid = false
@@ -69,6 +70,10 @@ final class AppModel: ObservableObject {
         tool = DownloadTool(binary: fake)
         downloader = Downloader(library: library, tool: tool)
         loudness = LoudnessStore(library: library)
+        equalizer = EqualizerStore(defaults: fixed == nil ? .standard : nil)
+        equalizer.spectrum = { [loudness] in loudness.level($0)?.spectrum }
+        equalizer.changed = { [player] in player.updateGain() }
+        player.soundFor = { [equalizer] in equalizer.on ? equalizer.setting($0) : nil }
         player.gainFor = { [loudness] in loudness.gain($0) }
         loudness.changed = { [player] in player.updateGain() }
         for (name, on) in [(NSWindow.didEnterFullScreenNotification, true), (NSWindow.willExitFullScreenNotification, false)] {
@@ -299,6 +304,7 @@ struct AlvidiPlayApp: App {
                 .environmentObject(model.tool)
                 .environmentObject(model.downloader)
                 .environmentObject(model.loudness)
+                .environmentObject(model.equalizer)
                 .frame(minWidth: 860, minHeight: 560)
                 .tint(Theme.blue)
         }

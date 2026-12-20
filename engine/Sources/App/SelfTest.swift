@@ -41,6 +41,7 @@ enum SelfTest {
             try await makeVideo(samples.appendingPathComponent("v.mp4"), seconds: 2)
             try await downloads(box, samples)
             try await playback(box)
+            equalizer()
             try await loudness(box)
             try await links(box, samples)
             try await folders(box, samples)
@@ -342,8 +343,9 @@ enum SelfTest {
         player.stop()
     }
 
-    private static func crossfade(_ songs: [Track]) async {
+    private static func crossfade(_ songs: [Track], equalized: Bool = false) async {
         let player = Player(remote: false)
+        if equalized { let s = Equalizer.solve(EqualizerStore.Mode.rock.curve!, spectrum: nil); player.soundFor = { _ in s }; print("       con ecualizador:") }
         // Fundido: la siguiente entra antes de que acabe la otra y, al terminar, queda sola a su volumen.
         if songs.count >= 2 {
             player.volume = 0.01; player.fadeSeconds = { 3 }
@@ -361,6 +363,85 @@ enum SelfTest {
             check(!player.fading && player.av.rate == 0 && player.av.volume == 0.01, "pausar a mitad no deja nada sonando")
             player.fadeSeconds = { 0 }; player.volume = 0; player.stop()
         } else { check(false, "faltan canciones para el fundido") }
+    }
+
+    private static func equalizer() {
+        for m in EqualizerStore.Mode.allCases {
+            guard let want = m.curve else { continue }
+            let got = Equalizer.response(Equalizer.solve(want, spectrum: nil).filters)
+            check(zip(want, got).allSatisfy { abs($0 - $1) < 0.5 }, "\(m.rawValue): suena la curva que se ve")
+        }
+        func sound(_ n: Int, _ f: (Int) -> Float) -> [Float] { (0..<n).map(f) }
+        func run(_ x: [Float], _ s: Equalizer.Setting, boost: Double = 1, piece: Int = 1024) -> [Float] {
+            var l = x, r = x
+            let p = Equalizer.Processor()
+            p.set(s, boost: boost); p.prepare(rate: 48_000)
+            l.withUnsafeMutableBufferPointer { l in r.withUnsafeMutableBufferPointer { r in
+                for at in stride(from: 0, to: x.count, by: piece) { p.run(l.baseAddress! + at, r.baseAddress! + at, count: min(piece, x.count - at)) }
+            } }
+            return l
+        }
+        func level(_ x: [Float]) -> Double { 20 * log10((x.suffix(24_000).reduce(0.0) { $0 + Double($1) * Double($1) } / 24_000).squareRoot()) }
+        var seed: UInt64 = 7
+        let noise = sound(96_000) { _ in seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Float(seed >> 40) / Float(1 << 23) - 1 }
+        check(run(noise, .init()) == noise, "apagado no cambia ni una muestra")
+        let curve = EqualizerStore.Mode.bass.curve!, s = Equalizer.solve(curve, spectrum: nil)
+        for (n, hz) in [(1, 62.5), (5, 1000.0)] {
+            let tone = sound(96_000) { Float(0.1 * sin(2 * .pi * hz * Double($0) / 48_000)) }
+            check(abs(level(run(tone, s)) - level(tone) - curve[n] - s.trim) < 0.4, "\(hz) Hz cambia lo que toca")
+        }
+        let hot = run(noise, Equalizer.solve([10, 10, 10, 0, 0, 0, 0, 10, 10, 10], width: 1.2, spectrum: nil), boost: 3)
+        check(hot.allSatisfy { abs($0) <= 0.892 } && hot.contains { abs($0) > 0.8 }, "nunca satura, ni pidiéndole demasiado")
+        check(Equalizer.automatic(Equalizer.typical).allSatisfy { abs($0) < 0.05 }, "una canción equilibrada se queda como está")
+        let dull = Equalizer.automatic(zip(Equalizer.typical, [0, 0, 0, 0, 0, -2, -5, -9, -12, -15]).map(+))
+        check(dull[8] > 1.5 && dull.allSatisfy { $0 <= 4 && $0 >= -3.5 } && dull[1] < 0, "una apagada gana agudos, sin pasarse")
+        var meter = Equalizer.Meter()
+        for i in 0..<48_000 { let x = Float(sin(2 * .pi * 1000 * Double(i) / 48_000)); meter.add(x, x, rate: 48_000) }
+        check(meter.finish().map { m in m.indices.max { m[$0] < m[$1] } == 5 && m[5] > -0.5 } ?? false, "mide bien el reparto")
+        let store = EqualizerStore(defaults: nil)
+        store.on = true; store.mode = .rock; store.move(0, to: 30, from: nil)
+        check(store.mode == .manual && store.curve(nil)[0] == Equalizer.range && store.curve(nil)[1] == EqualizerStore.Mode.rock.curve![1], "mover una barra parte de lo que se ve")
+    }
+
+    /// El ecualizador enganchado a un reproductor de verdad.
+    private static func equalizedPlayback(_ track: Track) async {
+        let player = Player(remote: false), store = EqualizerStore(defaults: nil)
+        player.volume = 0
+        player.soundFor = { store.on ? store.setting($0) : nil }
+        store.changed = { player.updateGain() }
+        player.play(track, in: [track])
+        _ = await wait(5) { player.clock.time > 0.2 }
+        check(player.processor == nil, "apagado, ni se engancha")
+        store.mode = .bass; store.on = true
+        check(await wait(5) { (player.processor?.frames ?? 0) > 4000 }, "se enciende mientras suena")
+        let t = player.clock.time
+        check(await wait(5) { player.clock.time > t + 0.3 || !player.playing }, "y sigue sonando")
+        // Una fuerte con el volumen igualado: lo baja el ecualizador y el reproductor no lo baja otra vez.
+        player.volume = 0.01
+        player.gainFor = { _ in 0.25 }
+        player.play(track, in: [track])
+        check(await wait(5) { (player.processor?.frames ?? 0) > 4000 && player.clock.time > 0.1 } && abs(player.av.volume - 0.01) < 0.0001, "el volumen de la canción lo pone el ecualizador")
+        store.on = false
+        let u = player.clock.time
+        check(await wait(5) { player.clock.time > u + 0.2 || !player.playing }, "se apaga sin cortar")
+        player.stop()
+        store.on = true
+        player.play(track, in: [track]); player.pause()
+        _ = await wait(1) { false }
+        check(player.av.rate == 0 && !player.playing, "pausar nada más empezar deja todo en silencio")
+        player.stop()
+    }
+
+    /// Lo que haría el automático con un archivo, medido de verdad después de pasarlo por el ecualizador.
+    static func equalized(_ url: URL) async {
+        guard let a = await Loudness.measure(url), let spectrum = a.spectrum else { print("sin sonido:", url.lastPathComponent); return }
+        func text(_ x: [Double]) -> String { x.map { String(format: "%6.1f", $0) }.joined() }
+        let curve = Equalizer.automatic(spectrum), p = Equalizer.Processor()
+        p.set(Equalizer.solve(curve, spectrum: spectrum), boost: Double(a.gain))
+        let b = await Loudness.measure(url, through: p)
+        print(url.lastPathComponent.prefix(60)); print("  reparto", text(spectrum)); print("  curva  ", text(curve))
+        print(String(format: "  volumen %.1f → %.1f LUFS, pico %.1f → %.1f dB, freno máximo %.1f dB (%.2f %% del tiempo)", a.lufs, b?.lufs ?? 0, a.peak, b?.peak ?? 0,
+                     p.worst, 100 * Double(p.held) / Double(max(1, p.frames))))
     }
 
     /// Un tono de 1 kHz a tope en los dos lados mide 0 LUFS según la norma, así que los demás se saben de antemano.
@@ -385,8 +466,10 @@ enum SelfTest {
         check(abs(gain("floja") - 8) < 0.2, "sube la floja \(gain("floja"))")
         check(abs(gain("floja con golpe") - 4.5) < 0.2, "no la sube tanto si fuera a saturar \(gain("floja con golpe"))")
         await crossfade(library.music)
+        await crossfade(library.music, equalized: true)
         guard let quiet = library.tracks.first(where: { $0.title == "floja" }), let loud = library.tracks.first(where: { $0.title == "fuerte" }), let g = store.gain(quiet) else { return }
         let after = await Loudness.measure(quiet.url, gain: g)
+        await equalizedPlayback(quiet)
         check(abs((after?.lufs ?? 0) - Loudness.target) < 0.2, "queda en \(after?.lufs ?? 0) LUFS")
 
         let player = Player(remote: false)

@@ -6,6 +6,8 @@ struct Loudness: Codable, Sendable, Equatable {
     let lufs: Double
     /// Muestra más alta, en decibelios (0 es el máximo posible).
     let peak: Double
+    /// Cómo se reparte entre graves y agudos, para el ecualizador automático. Las medidas antiguas no lo llevan.
+    var spectrum: [Double]?
 
     /// El nivel de Apple Music. A -14, como Spotify, muchas flojas no podrían subir sin saturar.
     static let target = -16.0
@@ -20,7 +22,7 @@ struct Loudness: Codable, Sendable, Equatable {
     }
 
     /// Solo lee el archivo. Con `gain` mide cómo quedaría al reproducirlo así.
-    static func measure(_ url: URL, gain: Float = 1) async -> Loudness? {
+    static func measure(_ url: URL, gain: Float = 1, through processor: Equalizer.Processor? = nil) async -> Loudness? {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
         let rate = 48_000
@@ -28,15 +30,17 @@ struct Loudness: Codable, Sendable, Equatable {
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false])
         if gain != 1 { output.audioMix = mix(track, gain) }
+        if let processor { output.audioMix = Equalizer.mix(track, processor) }
         reader.add(output)
         guard reader.startReading() else { return nil }
 
         var filters = [KFilter(), KFilter()]
+        var meter = Equalizer.Meter()
         var peak: Float = 0
         // Bloques de 400 ms que avanzan de 100 en 100: se suma por tramos de 100 ms y luego se juntan de cuatro en cuatro.
         var slices: [Double] = [], sum = 0.0, count = 0
         while let buffer = output.copyNextSampleBuffer() {
-            if Task.isCancelled { reader.cancelReading(); return nil }
+            if Task.isCancelled { reader.cancelReading(); _ = meter.finish(); return nil }
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
             var part = [Float](repeating: 0, count: CMBlockBufferGetDataLength(block) / 4)
             CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: part.count * 4, destination: &part)
@@ -44,10 +48,12 @@ struct Loudness: Codable, Sendable, Equatable {
                 peak = max(peak, abs(part[i]), abs(part[i + 1]))
                 let l = filters[0].run(Double(part[i])), r = filters[1].run(Double(part[i + 1]))
                 sum += l * l + r * r
+                meter.add(part[i], part[i + 1], rate: Double(rate))
                 count += 1
                 if count == rate / 10 { slices.append(sum / Double(count)); sum = 0; count = 0 }
             }
         }
+        let spectrum = meter.finish()
         guard reader.status == .completed, slices.count >= 4, peak > 0 else { return nil }
         let blocks = (0...(slices.count - 4)).map { slices[$0..<($0 + 4)].reduce(0, +) / 4 }
         func level(_ power: Double) -> Double { -0.691 + 10 * log10(max(power, 1e-12)) }
@@ -58,7 +64,7 @@ struct Loudness: Codable, Sendable, Equatable {
         let gate = level(mean(heard)) - 10
         let loud = heard.filter { level($0) > gate }
         guard !loud.isEmpty else { return nil }
-        return Loudness(lufs: level(mean(loud)), peak: 20 * log10(Double(peak)))
+        return Loudness(lufs: level(mean(loud)), peak: 20 * log10(Double(peak)), spectrum: spectrum)
     }
 
     static func mix(_ track: AVAssetTrack, _ gain: Float) -> AVAudioMix {
@@ -123,7 +129,7 @@ final class LoudnessStore: ObservableObject {
             entries = library.dataFile("volumen.json").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
             changed?()
         }
-        let todo = tracks.filter { entries[$0.id]?.stamp != $0.modified }
+        let todo = tracks.filter { t in entries[t.id].map { $0.stamp != t.modified || ($0.level != nil && $0.level?.spectrum == nil) } ?? true }
         pending = todo.count
         guard !todo.isEmpty else { return }
         task = Task { [weak self] in

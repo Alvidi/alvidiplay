@@ -46,7 +46,7 @@ enum DragTest {
         let model = AppModel()
         guard CommandLine.arguments.contains("--carpeta") else { print("Falta --carpeta"); return false }
         let root = RootView().environmentObject(model).environmentObject(model.library).environmentObject(model.player)
-            .environmentObject(model.tool).environmentObject(model.downloader).environmentObject(model.loudness)
+            .environmentObject(model.tool).environmentObject(model.downloader).environmentObject(model.loudness).environmentObject(model.equalizer)
         let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 1120, height: 740), styleMask: [.borderless], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: root)
         window.contentView = host
@@ -358,6 +358,15 @@ enum DragTest {
             model.player.resume()
             print(String(format: "procesador: %.1f %% sonando, %.1f %% en pausa", (b - a) * 20, (d - c) * 20))
         }
+        model.equalizer.on = true
+        for (n, mode) in [EqualizerStore.Mode.auto, .electronic].enumerated() {
+            model.equalizer.mode = mode
+            let panel = NSHostingView(rootView: EqualizerPanel().environmentObject(model.equalizer).environmentObject(model.player).environmentObject(model.loudness))
+            panel.appearance = NSAppearance(named: .darkAqua); panel.wantsLayer = true; panel.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
+            panel.frame.size = panel.fittingSize
+            window.contentView?.addSubview(panel); await shoot("19-ecualizador-\(n)", panel); panel.removeFromSuperview()
+        }
+        await shoot("19-barra"); model.equalizer.on = false
         model.nowPlayingOpen = true; await shoot("12-lo-que-suena"); model.nowPlayingOpen = false
         UserDefaults.standard.set(SortOrder(column: .title, up: true).rawValue, forKey: "ordenBiblioteca"); await shoot("2-por-nombre")
         UserDefaults.standard.set(keep, forKey: "ordenBiblioteca")

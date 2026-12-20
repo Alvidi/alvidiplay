@@ -20,6 +20,13 @@ if CommandLine.arguments.dropFirst().first == "pruebas" {
         exit(0)
     }
     RunLoop.main.run()
+} else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "ecualizador" {
+    // «AlvidiPlay ecualizador ARCHIVO…»: qué haría el automático con cada uno y cómo queda. Solo lee.
+    Task { @MainActor in
+        for path in CommandLine.arguments.dropFirst(2) { await SelfTest.equalized(URL(fileURLWithPath: path)) }
+        exit(0)
+    }
+    RunLoop.main.run()
 } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "nombres" {
     Task { @MainActor in exit(await SelfTest.names(CommandLine.arguments[2]) ? 0 : 1) }
     RunLoop.main.run()

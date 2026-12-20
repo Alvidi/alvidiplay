@@ -31,9 +31,19 @@ final class Player: ObservableObject {
     /// Cuánto subir o bajar cada canción para que todas suenen igual de fuertes; nil si aún no se sabe.
     var gainFor: (Track) -> Float? = { _ in 1 }
     private(set) var gain: Float = 1
+    /// Qué ecualización lleva cada canción; nil con el ecualizador apagado.
+    var soundFor: (Track) -> Equalizer.Setting? = { _ in nil }
+    private struct Hook {
+        weak var item: AVPlayerItem?
+        let processor: Equalizer.Processor
+        /// El volumen de la canción ya lo pone el ecualizador, antes de su freno de picos; el reproductor no lo repite.
+        var leads = false
+    }
+    private var hooks: [Hook] = []
+    var processor: Equalizer.Processor? { av.currentItem.flatMap { item in hooks.first { $0.item === item }?.processor } }
     /// Segundos que se mezclan el final de una canción y el principio de la siguiente; 0, sin fundido.
     var fadeSeconds: () -> Double = { 0 }
-    private struct Fade { let started = Date(), seconds: Double, oldGain: Float }
+    private struct Fade { let started = Date(), seconds: Double, oldLevel: Float }
     private var fade: Fade?
     var fading: Bool { fade != nil }
     /// Cómo de alto suena la que se va (para las pruebas).
@@ -183,31 +193,66 @@ final class Player: ObservableObject {
         guard FileManager.default.fileExists(atPath: track.url.path) else { skipBroken(); return }
         av.replaceCurrentItem(with: AVPlayerItem(url: track.url))
         gain = 1
-        updateGain()
-        if autoplay { av.play() }
         playing = autoplay
+        start()
         publishInfo()
     }
 
     /// Bajar se hace con el volumen del reproductor; subir por encima del original necesita una mezcla de audio.
     /// En ningún caso se toca el archivo ni se vuelve a comprimir.
     func updateGain() {
-        guard let track = current, let item = av.currentItem, let new = gainFor(track) else { return }
+        guard let track = current, let item = av.currentItem else { return }
+        let new = gainFor(track) ?? gain
         gain = new
         setVolume()
+        // Con el ecualizador enganchado, el volumen de la canción lo pone él: así solo frena los picos que de verdad saturarían.
+        if let processor { processor.set(soundFor(track) ?? .init(), boost: Double(new)); return }
+        if soundFor(track) != nil { attach(item, sounding: true); return }
         guard new > 1 || item.audioMix != nil else { return }
         Task {
-            guard let sound = try? await item.asset.loadTracks(withMediaType: .audio).first, item === av.currentItem, gain == new else { return }
+            guard let sound = try? await item.asset.loadTracks(withMediaType: .audio).first, item === av.currentItem, gain == new, processor == nil else { return }
             item.audioMix = new > 1 ? Loudness.mix(sound, new) : nil
         }
     }
 
+    /// Se engancha la primera vez que hace falta y ya se queda: apagado, deja pasar el sonido tal cual.
+    private func attach(_ item: AVPlayerItem, sounding: Bool, then: @escaping @MainActor () -> Void = {}) {
+        let p = Equalizer.Processor()
+        hooks = hooks.filter { $0.item != nil } + [Hook(item: item, processor: p)]
+        if let track = current { p.set(soundFor(track) ?? .init(), boost: Double(gain)) }
+        Task {
+            if let sound = try? await item.asset.loadTracks(withMediaType: .audio).first, let mix = Equalizer.mix(sound, p) {
+                item.audioMix = mix
+                // Si ya estaba sonando, lo que hay en camino aún no ha pasado por él: mejor un instante flojo que uno fuerte.
+                if sounding { try? await Task.sleep(nanoseconds: 300_000_000) }
+                if let i = hooks.firstIndex(where: { $0.item === item }) { hooks[i].leads = true }
+            } else { hooks.removeAll { $0.item === item } }
+            setVolume()
+            then()
+        }
+    }
+
+    /// Lo que le toca poner al reproductor del volumen de la canción.
+    private var level: Float { hooks.first { $0.item === av.currentItem }?.leads == true ? 1 : min(gain, 1) }
+
+    /// Arranca lo que se acaba de cargar. Con ecualizador, espera el instante que tarda en engancharse.
+    private func start() {
+        guard let track = current, let item = av.currentItem else { return }
+        guard soundFor(track) != nil else { updateGain(); if playing { av.play() }; return }
+        gain = gainFor(track) ?? 1
+        setVolume()
+        attach(item, sounding: false) { [weak self] in
+            guard let self, item === self.av.currentItem, self.playing else { return }
+            self.av.play()
+        }
+    }
+
     private func setVolume() {
-        guard let fade else { av.volume = volume * min(gain, 1); return }
+        guard let fade else { av.volume = volume * level; return }
         // Coseno y seno: la suma de las dos suena igual de fuerte todo el rato, sin bache en medio.
         let x = Float(min(1, Date().timeIntervalSince(fade.started) / fade.seconds)) * .pi / 2
-        av.volume = volume * min(gain, 1) * sin(x)
-        spare.volume = volume * min(fade.oldGain, 1) * cos(x)
+        av.volume = volume * level * sin(x)
+        spare.volume = volume * fade.oldLevel * cos(x)
     }
 
     // MARK: Fundido
@@ -223,7 +268,7 @@ final class Player: ObservableObject {
         guard new.kind == .music, left > 0.5, left <= min(wanted, clock.duration / 3, new.duration / 3),
               FileManager.default.fileExists(atPath: new.url.path) else { return }
         failures = 0
-        let old = gain
+        let old = level
         index = following
         swap(&av, &spare)
         av.volume = 0
@@ -231,9 +276,8 @@ final class Player: ObservableObject {
         clock.time = 0
         clock.duration = new.duration
         gain = 1
-        fade = Fade(seconds: left, oldGain: old)
-        updateGain()
-        av.play()
+        fade = Fade(seconds: left, oldLevel: old)
+        start()
         publishInfo()
         Task { [weak self] in
             while let self, let fade = self.fade {

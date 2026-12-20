@@ -28,6 +28,7 @@ struct PlayerBar: View {
             }
             .frame(maxWidth: .infinity)
 
+            EqualizerButton()
             VolumeSlider().frame(width: 120)
         }
         .disabled(player.current == nil)
