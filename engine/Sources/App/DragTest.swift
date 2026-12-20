@@ -83,6 +83,30 @@ enum DragTest {
             }
         }
         window.setContentSize(NSSize(width: 1120, height: 740))
+        // El ecualizador, abierto desde su botón como lo hace el usuario: la app arranca sin nada puesto y luego suena una canción.
+        func equalizer(_ when: String) async {
+            let at = NSPoint(x: 945, y: 46), old = Set(NSApp.windows.map(\.windowNumber))
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                if type == .leftMouseUp { NSApp.postEvent(e, atStart: false) } else { NSApp.sendEvent(e) }
+            }
+            await pause(1)
+            let popover = NSApp.windows.first { !old.contains($0.windowNumber) && $0.isVisible }
+            let toggle = popover?.contentView.map(all)?.compactMap { $0 as? NSSwitch }.first
+            check(toggle != nil, "\(when): el botón abre el ecualizador")
+            check(toggle?.isEnabled == true, "\(when): el interruptor se puede pulsar")
+            toggle?.performClick(nil); await pause(0.5)
+            check(model.equalizer.on, "\(when): y lo enciende")
+            let choice = popover?.contentView.map(all)?.compactMap { $0 as? NSPopUpButton }.first
+            check(choice?.isEnabled == true, "\(when): y deja elegir el sonido")
+            toggle?.performClick(nil); await pause(0.3); check(!model.equalizer.on, "\(when): y lo apaga")
+            popover?.close(); await pause(0.7)
+        }
+        if let song = model.library.music.first(where: { $0.duration > 5 }) {
+            model.player.volume = 0; model.play(song, in: model.library.music); await pause(0.5); model.player.pause()
+            await equalizer("con una canción")
+            model.player.stop()
+        }
         model.screen = .music
         await pause(2)
         for p in model.library.playlists { model.library.removePlaylist(p.id) }

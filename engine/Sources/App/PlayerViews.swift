@@ -21,17 +21,19 @@ struct PlayerBar: View {
             // Ocupa lo que pida el título, hasta la mitad del hueco; solo se corta si la ventana es estrecha.
             .frame(minWidth: 190, alignment: .leading)
             .help("Abrir lo que suena")
+            .disabled(player.current == nil)
 
             VStack(spacing: 2) {
                 Transport(size: 15)
                 Scrubber(clock: player.clock)
             }
             .frame(maxWidth: .infinity)
+            .disabled(player.current == nil)
 
+            // Estos dos, siempre: si se apagan con la barra, el panel del ecualizador se queda apagado aunque luego suene algo.
             EqualizerButton()
             VolumeSlider().frame(width: 120)
         }
-        .disabled(player.current == nil)
         .padding(.horizontal, 20).padding(.vertical, 8)
         // Sin caja: la onda llega de lado a lado.
         .background { SoundWave().padding(.vertical, -11) }
