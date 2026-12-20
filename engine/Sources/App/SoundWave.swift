@@ -3,19 +3,22 @@ import SwiftUI
 
 /// La onda de detrás del reproductor: se mueve con lo que suena y se queda quieta en pausa.
 /// Va en capas de Core Animation, fuera de SwiftUI, para que apenas gaste.
+/// En modo DJ sigue a la canción que suena en el DJ y a su reloj.
 struct SoundWave: View {
     @EnvironmentObject private var player: Player
+    @ObservedObject private var dj = DJMode.shared.wave
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var shape: SoundShape?
 
     var body: some View {
-        WaveLayers(shape: shape, moving: player.playing && !still, av: player.av)
+        let url = dj.url ?? player.current?.url
+        WaveLayers(shape: shape, moving: (dj.url != nil ? dj.playing : player.playing) && !still, av: player.av)
             .opacity(shape == nil ? 0 : 1)
             .animation(.easeInOut(duration: 0.6), value: shape == nil)
             .allowsHitTesting(false).accessibilityHidden(true)
-            .task(id: player.current?.url) {
+            .task(id: url) {
                 shape = nil
-                guard let url = player.current?.url else { return }
+                guard let url else { return }
                 let work = Task.detached(priority: .utility) { await SoundShape.read(url) }
                 let new = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 if !Task.isCancelled { shape = new }
@@ -75,7 +78,7 @@ private struct WaveLayers: NSViewRepresentable {
         }
 
         private func draw() {
-            let now = av.currentTime().seconds
+            let now = DJMode.shared.wave.url != nil ? (DJMode.shared.time ?? 0) : av.currentTime().seconds
             guard let sound, now.isFinite, bounds.width > 10 else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)

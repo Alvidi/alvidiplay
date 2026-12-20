@@ -12,6 +12,18 @@ final class DJMode: ObservableObject {
     private var titles: [URL: String] = [:]
     private var watching: AnyCancellable?
     private var relay: AnyCancellable?
+    private var feeding: AnyCancellable?
+
+    /// Lo poco que necesita la onda de detrás del reproductor: qué suena en el DJ y si suena.
+    /// Aparte del resto para que la onda no se redibuje con cada avance del reloj del DJ.
+    final class Wave: ObservableObject {
+        @Published fileprivate(set) var url: URL?
+        @Published fileprivate(set) var playing = false
+    }
+    let wave = Wave()
+
+    /// Segundo de la canción que suena en el DJ (para la onda).
+    var time: Double? { session?.engine.currentTime }
 
     var active: Bool { session != nil }
 
@@ -33,6 +45,13 @@ final class DJMode: ObservableObject {
         relay = session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // Si el usuario da al play normal, el DJ se calla.
         watching = player.$playing.dropFirst().filter { $0 }.sink { [weak self] _ in self?.stop() }
+        feeding = session.engine.$nowPlaying.map { $0?.fileURL }.removeDuplicates()
+            .combineLatest(session.engine.$isPlaying.removeDuplicates())
+            .sink { [weak self] url, playing in
+                guard let wave = self?.wave else { return }
+                if wave.url != url { wave.url = url }
+                if wave.playing != playing { wave.playing = playing }
+            }
         self.session = session
         // Aleatorio: cada vez otro orden, pero siempre enlazando por ritmo y tono.
         session.start(with: music.map(\.url), options: .init(shuffleSeed: UInt64.random(in: 1...UInt64.max)))
@@ -59,6 +78,9 @@ final class DJMode: ObservableObject {
         session = nil
         watching = nil
         relay = nil
+        feeding = nil
+        wave.url = nil
+        wave.playing = false
     }
 
     func skip() { session?.engine.skipToNext() }
