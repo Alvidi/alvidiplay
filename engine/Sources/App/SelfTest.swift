@@ -44,6 +44,7 @@ enum SelfTest {
             equalizer()
             guesses()
             await habits(box, samples)
+            try appleMusic()
             try await loudness(box)
             try await links(box, samples)
             try await folders(box, samples)
@@ -493,6 +494,34 @@ enum SelfTest {
         check(a.mode == .manual && a.curve(track)[3] == 6 && a.curve(track)[8] == best[8], "tocar una barra quita Auto")
         a.mode = .auto
         check(a.curve(track) == best, "pulsar Auto trae lo recomendado")
+    }
+
+    /// Leer una exportación de la app Música y saber qué encontrado es la misma canción.
+    private static func appleMusic() throws {
+        func t(_ id: Int, _ name: String, _ artist: String, _ ms: Int, _ extra: [String: Any] = [:]) -> (String, [String: Any]) {
+            ("\(id)", ["Track ID": id, "Name": name, "Artist": artist, "Album": "Disco", "Total Time": ms].merging(extra) { $1 })
+        }
+        let file: [String: Any] = [
+            "Tracks": Dictionary(uniqueKeysWithValues: [t(1, "Time", "Hans Zimmer", 275_000), t(2, "Bohemian Rhapsody (Remastered 2011)", "Queen", 354_000),
+                                                         t(3, "Un vídeo", "Alguien", 200_000, ["Has Video": true]), t(4, "Canción de Álvaro", "Señor Ñandú", 180_000)]),
+            "Playlists": [["Name": "Biblioteca", "Master": true, "Playlist Items": [["Track ID": 1]]],
+                          ["Name": "Música", "Distinguished Kind": 4, "Playlist Items": [["Track ID": 1]]],
+                          ["Name": "Lo mejor", "Playlist Items": [["Track ID": 2], ["Track ID": 1], ["Track ID": 3], ["Track ID": 99]]]],
+        ]
+        let e = try AppleMusic.read(try PropertyListSerialization.data(fromPropertyList: file, format: .xml, options: 0))
+        check(e.songs.map(\.name) == ["Time", "Bohemian Rhapsody (Remastered 2011)", "Canción de Álvaro"] && e.songs[0].seconds == 275, "Música: lee las canciones, sin vídeos")
+        check(e.playlists.count == 1 && e.playlists[0].name == "Lo mejor" && e.playlists[0].songs.map(\.name) == ["Bohemian Rhapsody (Remastered 2011)", "Time"], "Música: solo sus listas, en su orden")
+        check((try? AppleMusic.read(Data("hola".utf8))) == nil, "Música: avisa si el archivo no es suyo")
+        let time = e.songs[0], queen = e.songs[1]
+        let good = AppleMusic.Candidate(id: "jgyShFzdB_Q", title: "Time", artist: "Hans Zimmer", seconds: 276)
+        let other = AppleMusic.Candidate(id: "6kDaf9aTXqQ", title: "Afraid of Time", artist: "Hans Zimmer", seconds: 153)
+        let cover = AppleMusic.Candidate(id: "aaaaaaaaaaa", title: "Time (Piano Cover)", artist: "Alguien", seconds: 240)
+        check(AppleMusic.judge(time, [other, good, cover]) == .sure(good), "Música: elige la buena entre parecidas")
+        let q = AppleMusic.Candidate(id: "fJ9rUzIMcZQ", title: "Bohemian Rhapsody", artist: "Queen", seconds: 355)
+        check(AppleMusic.judge(queen, [q]) == .sure(q), "Música: «Remastered 2011» no estorba")
+        check(AppleMusic.judge(time, [cover]) != .sure(cover), "Música: una versión de otro no se da por buena")
+        check(AppleMusic.judge(time, [AppleMusic.Candidate(id: "b", title: "Nada que ver", artist: "Otro", seconds: 30)]) == .missing, "Música: si no hay nada parecido, lo dice")
+        check(AppleMusic.searchPage(e.songs[2]).absoluteString == "https://music.youtube.com/search?q=Se%C3%B1or%20%C3%91and%C3%BA%20Canci%C3%B3n%20de%20%C3%81lvaro#songs", "Música: busca por artista y nombre")
     }
 
     private static func equalizedPlayback(_ track: Track) async {

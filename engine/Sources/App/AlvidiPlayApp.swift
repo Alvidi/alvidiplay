@@ -295,9 +295,12 @@ final class AppModel: ObservableObject {
         return failed
     }
 
-    /// Enseña en Música o en Vídeos todo lo del grupo.
+    /// Dentro de una lista, solo lo de esa lista; fuera, todo lo del grupo en Música o en Vídeos.
     func show(group name: String, like track: Track) {
         search = ""
+        if case .playlist(let id) = screen, library.playlists.first(where: { $0.id == id })?.items.contains(track.id) == true {
+            go(Place(screen: screen, group: name)); return
+        }
         go(Place(screen: track.kind == .music ? .music : .videos, group: name))
     }
 
