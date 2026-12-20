@@ -146,12 +146,23 @@ final class CommandRunner: @unchecked Sendable {
         process.standardOutput = out
         process.standardError = err
         return try await withCheckedThrowingContinuation { done in
-            lock.lock()
-            if cancelled { lock.unlock(); done.resume(throwing: CancellationError()); return }
-            do { try process.run() } catch { lock.unlock(); done.resume(throwing: error); return }
-            lock.unlock()
             let group = DispatchGroup()
             let texts = Texts()
+            let once = Once()
+            let finish: @Sendable () -> Void = { [process] in
+                if once.first() { done.resume(returning: Result(status: process.terminationStatus, output: texts.output, errors: texts.errors)) }
+            }
+            // El aviso de que ha acabado se pide antes de arrancar. Con `waitUntilExit` se perdía a veces y la cola se quedaba parada.
+            group.enter()
+            process.terminationHandler = { _ in
+                group.leave()
+                // Si algo que lanzó él sigue vivo con la salida abierta, no se espera para siempre.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: finish)
+            }
+            lock.lock()
+            if cancelled { lock.unlock(); group.leave(); done.resume(throwing: CancellationError()); return }
+            do { try process.run() } catch { lock.unlock(); group.leave(); done.resume(throwing: error); return }
+            lock.unlock()
             for (pipe, isError) in [(out, false), (err, true)] {
                 DispatchQueue.global().async(group: group) {
                     var pending = Data()
@@ -170,17 +181,25 @@ final class CommandRunner: @unchecked Sendable {
                     if !pending.isEmpty { flush(pending) }
                 }
             }
-            group.notify(queue: .global()) {
-                self.process.waitUntilExit()
-                done.resume(returning: Result(status: self.process.terminationStatus, output: texts.output, errors: texts.errors))
-            }
+            group.notify(queue: .global(), execute: finish)
         }
     }
 
     func cancel() {
         lock.lock(); defer { lock.unlock() }
         cancelled = true
-        if process.isRunning { process.terminate() }
+        guard process.isRunning else { return }
+        process.terminate()
+        // Si no hace caso, se corta del todo.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [process] in
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        func first() -> Bool { lock.lock(); defer { lock.unlock() }; if used { return false }; used = true; return true }
     }
 
     private final class Texts: @unchecked Sendable {
