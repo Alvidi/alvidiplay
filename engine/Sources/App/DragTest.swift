@@ -47,7 +47,7 @@ enum DragTest {
         guard CommandLine.arguments.contains("--carpeta") else { print("Falta --carpeta"); return false }
         let root = RootView().environmentObject(model).environmentObject(model.library).environmentObject(model.player)
             .environmentObject(model.tool).environmentObject(model.downloader).environmentObject(model.loudness).environmentObject(model.equalizer).environmentObject(model.listening)
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 1120, height: 740), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = SeenWindow(contentRect: NSRect(x: -4000, y: 0, width: 1120, height: 740), styleMask: [.borderless], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: root)
         window.contentView = host
         window.setFrameOrigin(NSPoint(x: -4000, y: 0))
@@ -343,6 +343,19 @@ enum DragTest {
             try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
         }
         await shoot("20-inicio")
+        for (n, account) in [YouTubeAccount(file: nil), FakeYouTube.account(ready: true), FakeYouTube.account(ready: true, connected: true)].enumerated() {
+            let sync = ListSync(library: model.library, account: account)
+            if n == 2 { await sync.look() }
+            let view = NSHostingView(rootView: SyncSheet(sync: sync, account: account))
+            view.appearance = NSAppearance(named: .darkAqua); view.wantsLayer = true; view.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
+            view.frame.size = view.fittingSize
+            window.contentView?.addSubview(view); await pause(1.5); view.frame.size = view.fittingSize; await pause(0.5)
+            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("26-sincronizar-\(n).png"))
+            }
+            view.removeFromSuperview()
+        }
         window.setContentSize(NSSize(width: 1120, height: 1300)); await shoot("21-inicio-entero")
         window.setContentSize(NSSize(width: 860, height: 560)); await shoot("22-inicio-pequeno")
         window.setContentSize(NSSize(width: 1120, height: 740))
@@ -371,11 +384,18 @@ enum DragTest {
                 if let image = try? await model.browser.web.takeSnapshot(configuration: nil), let tiff = image.tiffRepresentation {
                     try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + "-web.png"))
                 }
-                print("youtube:", name, model.browser.web.url?.absoluteString ?? "-", model.browser.video ?? "sin vídeo", model.browser.problem ?? "")
+                print("youtube:", name, model.browser.web.url?.absoluteString ?? "-", model.browser.video ?? "sin vídeo", model.browser.problem ?? "", (try? await model.browser.web.evaluateJavaScript("document.visibilityState")) as? String ?? "?")
             }
-            model.screen = .browse; await pause(8); await page("16-youtube")
-            model.openYouTube("jNQXAC9IVRw"); await pause(8); await page("17-video")
-            if let idea = Taste.ideas(model.library.tracks, model.listening.plays, turn: 0).first { model.openYouTube(idea.url); await pause(9); await page("24-mezcla") }
+            model.screen = .browse; await pause(8)
+            _ = try? await model.browser.web.evaluateJavaScript("[...document.querySelectorAll('button')].find(b => /Rechazar todo|Reject all/.test(b.textContent + b.ariaLabel))?.click(); 0")
+            await pause(8); await page("16-youtube-music")
+            if let url = URL(string: YouTubeLink.song("GBpj1tweiEM") + "&list=RDAMVMGBpj1tweiEM") { model.openYouTube(url) }
+            await pause(10); print("suena:", model.browser.song ?? "nada"); await page("17-cancion")
+            // Otra página mientras suena: el botón sigue siendo el de la canción.
+            _ = try? await model.browser.web.evaluateJavaScript("document.querySelector('ytmusic-player-bar .next-button, ytmusic-player-bar .next-button button')?.click(); 0")
+            await pause(6); print("siguiente:", model.browser.song ?? "nada", model.browser.video ?? "-")
+            if let idea = Taste.ideas(model.library.tracks, model.listening.plays, turn: 0).first(where: { $0.url.path == "/search" }) { model.openYouTube(idea.url); await pause(9); await page("24-busqueda") }
+            model.browser.go(.videos); await pause(8); await page("25-youtube")
             let menu = NSHostingView(rootView: GrabMenu(quality: .constant(2160), before: nil) { _ in }.environmentObject(model.tool))
             menu.appearance = NSAppearance(named: .darkAqua); menu.wantsLayer = true; menu.layer?.backgroundColor = NSColor.darkGray.cgColor
             menu.frame.size = menu.fittingSize
@@ -463,4 +483,10 @@ enum DragTest {
         }
         model.player.stop()
     }
+}
+
+/// Está fuera de la pantalla, pero dice que se ve: si no, las páginas web dejan de dibujarse.
+private final class SeenWindow: NSWindow {
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+    override var screen: NSScreen? { .main }
 }

@@ -24,6 +24,7 @@ struct RootView: View {
             switch sheet {
             case .edit(let track, let idea): EditSheet(track: track, idea: idea)
             case .newPlaylist(let ids): NameSheet(heading: "Lista nueva", button: "Crear", name: "") { model.screen = .playlist(library.addPlaylist($0, items: ids)) }
+            case .sync: SyncSheet(sync: model.sync, account: model.sync.account)
             case .rename(let name, let done): NameSheet(heading: "Cambiar nombre", button: "Guardar", name: name, done: done)
             }
         }
@@ -145,7 +146,7 @@ struct Sidebar: View {
             SidebarRow(screen: .music, title: "Música", symbol: "music.note", count: library.music.count)
             SidebarRow(screen: .videos, title: "Vídeos", symbol: "play.rectangle", count: library.videos.count)
             heading("YouTube").padding(.top, 14)
-            SidebarRow(screen: .browse, title: "Ver YouTube", symbol: "globe")
+            SidebarRow(screen: .browse, title: "YouTube Music", symbol: "play.circle")
             SidebarRow(screen: .download, title: "Descargar", symbol: "arrow.down.circle", count: downloader.jobs.filter(\.active).count)
             HStack {
                 heading("Listas")

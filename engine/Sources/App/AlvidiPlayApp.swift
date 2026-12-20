@@ -8,12 +8,13 @@ import WebKit
 final class AppModel: ObservableObject {
     enum Screen: Hashable { case home, music, videos, playlist(UUID), browse, download, options }
     enum Sheet: Identifiable {
-        case edit(Track, TagEditor.Tags? = nil), newPlaylist([String]), rename(String, (String) -> Void)
+        case edit(Track, TagEditor.Tags? = nil), newPlaylist([String]), rename(String, (String) -> Void), sync
         var id: String {
             switch self {
             case .edit(let t, _): "editar" + t.id
             case .newPlaylist: "lista"
             case .rename: "nombre"
+            case .sync: "sincronizar"
             }
         }
     }
@@ -54,6 +55,7 @@ final class AppModel: ObservableObject {
     let loudness: LoudnessStore
     let equalizer: EqualizerStore
     let listening: Listening
+    let sync: ListSync
     private var keys: Any?
     private var gestures: Any?
     private var slide = CGSize.zero, slid = false
@@ -72,6 +74,8 @@ final class AppModel: ObservableObject {
         downloader = Downloader(library: library, tool: tool)
         loudness = LoudnessStore(library: library)
         listening = Listening(library: library)
+        // En las pruebas, sin cuenta: nunca se usa la de verdad.
+        sync = ListSync(library: library, account: fixed == nil ? YouTubeAccount() : YouTubeAccount(file: nil) { _ in throw URLError(.notConnectedToInternet) })
         player.heard = { [listening] in listening.add($0) }
         equalizer = EqualizerStore(defaults: fixed == nil ? .standard : nil)
         equalizer.spectrum = { [loudness] in loudness.level($0)?.spectrum }
@@ -120,7 +124,9 @@ final class AppModel: ObservableObject {
     }
 
     /// Enseña el vídeo en el YouTube de dentro de la app.
-    func openYouTube(_ video: String) { if let url = URL(string: YouTubeLink.page(video)) { openYouTube(url) } }
+    func openYouTube(_ track: Track) {
+        if let id = track.youtube, let url = URL(string: track.kind == .music ? YouTubeLink.song(id) : YouTubeLink.page(id)) { openYouTube(url) }
+    }
     func openYouTube(_ url: URL) {
         search = ""; nowPlayingOpen = false
         browser.open(url)

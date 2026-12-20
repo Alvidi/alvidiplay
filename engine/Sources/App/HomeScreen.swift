@@ -14,17 +14,20 @@ struct HomeScreen: View {
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: "Inicio") { EmptyView() }
             if library.tracks.isEmpty {
-                EmptyState(symbol: "music.note.house", title: "Aquí verás tu música", text: "Busca algo en «Ver YouTube» y descárgalo, o arrastra aquí tus archivos desde el Finder.")
+                EmptyState(symbol: "music.note.house", title: "Aquí verás tu música", text: "Busca algo en «YouTube Music» y descárgalo, o arrastra aquí tus archivos desde el Finder.")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         TidySection()
-                        if !recent.isEmpty { section("Volver a escuchar") { TileRow(tracks: recent) } }
-                        if !ideas.isEmpty {
-                            section("Descubre en YouTube", more: { turn += 1 }) {
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) { ForEach(ideas) { IdeaCard(idea: $0) } }
-                            }
+                        part("YouTube Music") {
+                            Button("Sincronizar listas…") { model.sheet = .sync }
+                            Button("Abrir") { model.screen = .browse }
                         }
+                        if !ideas.isEmpty { section("Para descubrir", more: { turn += 1 }) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) { ForEach(ideas) { IdeaCard(idea: $0) } }
+                        } }
+                        part("Tu biblioteca") { Button("Abrir") { model.screen = .music } }.padding(.top, 10)
+                        if !recent.isEmpty { section("Volver a escuchar") { TileRow(tracks: recent) } }
                         if top.count > 2 { section("Lo que más escuchas") { TileRow(tracks: top) } }
                         section("Recién añadido") { TileRow(tracks: new) }
                     }
@@ -34,10 +37,14 @@ struct HomeScreen: View {
         }
     }
 
+    private func part(_ title: String, @ViewBuilder _ actions: () -> some View) -> some View {
+        HStack { Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader); Spacer(); actions() }.padding(.bottom, -12)
+    }
+
     private func section(_ title: String, more: (() -> Void)? = nil, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 if let more { IconButton(symbol: "arrow.clockwise", label: "Otras ideas", size: 12, action: more) }
             }
             content()
@@ -101,7 +108,8 @@ private struct IdeaCard: View {
                 Artwork(track: idea.track, pixels: 200, radius: 9).frame(width: 60, height: 60)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(idea.text).font(.caption).foregroundStyle(.secondary)
-                    Text(idea.title).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(idea.title).fontWeight(.semibold).lineLimit(1)
+                    Text(idea.why).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right").font(.callout.bold()).foregroundStyle(Theme.sky).opacity(hover ? 1 : 0.5)

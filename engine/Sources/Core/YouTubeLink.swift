@@ -27,5 +27,6 @@ enum YouTubeLink {
         return found
     }
 
+    static func song(_ id: String) -> String { "https://music.youtube.com/watch?v=\(id)" }
     static func page(_ id: String) -> String { "https://www.youtube.com/watch?v=\(id)" }
 }

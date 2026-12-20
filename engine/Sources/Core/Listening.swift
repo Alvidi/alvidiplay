@@ -48,11 +48,11 @@ enum Taste {
     }
 
     struct Idea: Identifiable, Equatable {
-        let title: String, text: String, url: URL, track: Track
+        let title: String, text: String, why: String, url: URL, track: Track
         var id: String { url.absoluteString }
     }
 
-    /// Seis puertas a YouTube según lo que más gusta: mezclas que parten de una canción, y más de un grupo o de un artista.
+    /// Seis puertas a YouTube Music según lo que más gusta: mezclas que parten de una canción, y más de un grupo o de un artista.
     /// `turn` cambia cada día y con «Otras ideas», para que no salgan siempre las mismas.
     static func ideas(_ tracks: [Track], _ plays: [String: Listening.Plays], turn: Int, now: Date = Date()) -> [Idea] {
         // Cada escucha vale la mitad al cabo de un mes. Lo que aún no ha sonado cuenta un poco, más si es nuevo.
@@ -70,23 +70,31 @@ enum Taste {
             let pool = Array(all.prefix(take * 4))
             return pool.isEmpty ? [] : (0..<min(take, pool.count)).map { pool[($0 + turn * take) % pool.count] }
         }
+        func count(_ field: (Track) -> String, _ name: String) -> String {
+            let n = ranked.filter { Groups.key(field($0)) == Groups.key(name) }.count
+            return n == 1 ? "una canción" : "\(n) canciones"
+        }
+        func why(_ t: Track) -> String {
+            guard let p = plays[t.id] else { return "Porque la tienes" }
+            return p.count > 1 ? "Porque la has escuchado \(p.count) veces" : "Porque la has escuchado"
+        }
         // Una mezcla por mundo, para que no sean todas de lo mismo.
         var worlds = Set<String>()
         let seeds = ranked.filter { $0.youtube != nil && worlds.insert(Groups.key($0.album.isEmpty ? $0.artist : $0.album)).inserted }
         let mixes = turned(seeds, 3).compactMap { t -> Idea? in
-            guard let id = t.youtube, let url = URL(string: YouTubeLink.page(id) + "&list=RD" + id) else { return nil }
-            return Idea(title: t.title, text: "Mezcla parecida a", url: url, track: t)
+            guard let id = t.youtube, let url = URL(string: YouTubeLink.song(id) + "&list=RDAMVM" + id) else { return nil }
+            return Idea(title: t.title, text: "Mezcla de", why: why(t), url: url, track: t)
         }
-        let groups = turned(names(\.album), 2).compactMap { g in search(g.name + " música").map { Idea(title: g.name, text: "Más música de", url: $0, track: g.track) } }
-        let artists = turned(names(\.artist), 6 - mixes.count - groups.count).compactMap { a in search(a.name).map { Idea(title: a.name, text: "Más de", url: $0, track: a.track) } }
+        let groups = turned(names(\.album), 2).compactMap { g in search(g.name).map { Idea(title: g.name, text: "Más de", why: "Porque tienes \(count(\.album, g.name))", url: $0, track: g.track) } }
+        let artists = turned(names(\.artist), 6 - mixes.count - groups.count).compactMap { a in search(a.name).map { Idea(title: a.name, text: "Más de", why: "Porque tienes \(count(\.artist, a.name))", url: $0, track: a.track) } }
         var out: [Idea] = [], seen = Set<String>()
         for i in 0..<6 { for list in [mixes, groups, artists] where i < list.count && seen.insert(list[i].id).inserted { out.append(list[i]) } }
         return out
     }
 
     private static func search(_ words: String) -> URL? {
-        var c = URLComponents(string: "https://www.youtube.com/results")
-        c?.queryItems = [.init(name: "search_query", value: words)]
+        var c = URLComponents(string: "https://music.youtube.com/search")
+        c?.queryItems = [.init(name: "q", value: words)]
         return c?.url
     }
 }

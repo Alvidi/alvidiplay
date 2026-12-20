@@ -6,11 +6,11 @@ import ImageIO
 @MainActor
 enum SelfTest {
     private static var failures = 0
-    private static func check(_ ok: Bool, _ what: String) {
+    static func check(_ ok: Bool, _ what: String) {
         print((ok ? "bien   " : "FALLA  ") + what)
         if !ok { failures += 1 }
     }
-    private static func wait(_ seconds: Double = 15, until done: () -> Bool) async -> Bool {
+    static func wait(_ seconds: Double = 15, until done: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end { if done() { return true }; try? await Task.sleep(nanoseconds: 100_000_000) }
         return done()
@@ -44,6 +44,7 @@ enum SelfTest {
             equalizer()
             guesses()
             await habits(box, samples)
+            try await syncing(box, samples)
             try await loudness(box)
             try await links(box, samples)
             try await folders(box, samples)
@@ -408,7 +409,7 @@ enum SelfTest {
             check(Listening(library: library).plays == listening.plays, "y quedan guardadas")
             var linked = new; linked.youtube = "jNQXAC9IVRw"
             let ideas = Taste.ideas([linked, two], listening.plays, turn: 3)
-            check(ideas.map(\.url.absoluteString) == ["https://www.youtube.com/watch?v=jNQXAC9IVRw&list=RDjNQXAC9IVRw", "https://www.youtube.com/results?search_query=Mundo%20m%C3%BAsica", "https://www.youtube.com/results?search_query=Alguien%20%26%20C%C3%ADa"], "ideas para descubrir \(ideas.map(\.url.absoluteString))")
+            check(ideas.map(\.url.absoluteString) == ["https://music.youtube.com/watch?v=jNQXAC9IVRw&list=RDAMVMjNQXAC9IVRw", "https://music.youtube.com/search?q=Mundo", "https://music.youtube.com/search?q=Alguien%20%26%20C%C3%ADa"], "ideas para descubrir \(ideas.map(\.url.absoluteString))")
             check(ideas.allSatisfy { Browser.stays($0.url) }, "que se abren dentro de la app")
         } else { check(false, "editar") }
     }
