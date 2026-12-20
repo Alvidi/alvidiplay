@@ -157,7 +157,7 @@ struct BrowserScreen: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(.ultraThickMaterial)
                 }
-                if let video = browser.video { GrabButton(video: video, song: browser.song).id(video).padding(22).padding(.bottom, browser.site == .music ? 72 : 0) }
+                if let video = browser.video { GrabButton(video: video, song: browser.song, onlyAudio: browser.site == .music).id(video).padding(22).padding(.bottom, browser.site == .music ? 72 : 0) }
             }
         }
         .onAppear { browser.open() }
@@ -176,19 +176,27 @@ struct GrabButton: View {
     let video: String
     /// En YouTube Music, cuál es: puede no verse en la página.
     var song: String?
+    /// En YouTube Music no se pregunta: siempre solo el sonido.
+    var onlyAudio = false
     @EnvironmentObject private var downloader: Downloader
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var tool: DownloadTool
     @AppStorage("calidadVideo") private var quality = 2160
     @State var asking = false
     @State private var added = false
 
     var body: some View {
         let job = downloader.jobs.first { $0.video == video && ($0.active || $0.state == .done) }
-        Button { asking = true } label: {
-            Label(added ? "Añadida a descargas" : song.map { "Descargar «\($0.count > 34 ? $0.prefix(32) + "…" : $0[...])»" } ?? "Descargar", systemImage: added ? "checkmark" : "arrow.down")
+        // Para no bajar dos veces la misma sin querer.
+        let queued = onlyAudio && downloader.jobs.contains { $0.video == video && $0.mode == .audio && $0.active }
+        let have = onlyAudio && library.music.contains { $0.youtube == video }
+        let note: String? = added ? "Añadida a descargas" : have ? "Ya la tienes" : queued ? "Bajando…" : nil
+        Button { if onlyAudio, tool.status == .ready { pick(.audio) } else { asking = true } } label: {
+            Label(note ?? song.map { "Descargar «\($0.count > 34 ? $0.prefix(32) + "…" : $0[...])»" } ?? "Descargar", systemImage: note == nil ? "arrow.down" : "checkmark")
                 .font(.headline).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 12)
                 .background(Theme.gradient, in: Capsule()).shadow(color: .black.opacity(0.45), radius: 12, y: 5).contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).disabled(note != nil)
         .popover(isPresented: $asking, arrowEdge: .top) { GrabMenu(quality: $quality, before: job, pick: pick) }
     }
 

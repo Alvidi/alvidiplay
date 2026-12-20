@@ -27,6 +27,10 @@ if CommandLine.arguments.dropFirst().first == "pruebas" {
         exit(0)
     }
     RunLoop.main.run()
+} else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "arranque" {
+    // «AlvidiPlay arranque CARPETA»: cuánto tarda en sonar cada canción, sin ecualizador y con él. En silencio.
+    Task { @MainActor in await SelfTest.starts(URL(fileURLWithPath: CommandLine.arguments[2])); exit(0) }
+    RunLoop.main.run()
 } else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "ecualizador" {
     // «AlvidiPlay ecualizador ARCHIVO…»: qué haría el automático con cada uno y cómo queda. Solo lee.
     Task { @MainActor in

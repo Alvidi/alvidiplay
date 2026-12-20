@@ -60,6 +60,8 @@ final class Player: ObservableObject {
 
     init(remote: Bool = true) {
         for one in [av, spare] {
+            // Son archivos del disco: no hay nada que esperar, y así se puede arrancar a una hora exacta.
+            one.automaticallyWaitsToMinimizeStalling = false
             timeObservers.append(one.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self, weak one] t in
                 MainActor.assumeIsolated {
                     guard let self, t.isNumeric, one === self.av else { return }
@@ -190,6 +192,7 @@ final class Player: ObservableObject {
 
     func stop() {
         endFade()
+        av.pause()
         av.replaceCurrentItem(with: nil)
         queue = []; original = []; index = 0; playing = false
         clock.time = 0; clock.duration = 0
@@ -204,6 +207,8 @@ final class Player: ObservableObject {
         clock.time = 0
         clock.duration = track.duration
         guard FileManager.default.fileExists(atPath: track.url.path) else { skipBroken(); return }
+        // Si venía sonando otra, la nueva arrancaría sola antes de tener puesto el ecualizador.
+        if soundFor(track) != nil { av.pause() }
         av.replaceCurrentItem(with: AVPlayerItem(url: track.url))
         gain = 1
         playing = autoplay
@@ -265,9 +270,23 @@ final class Player: ObservableObject {
         gain = gainFor(track) ?? 1
         setVolume()
         attach(item, sounding: false) { [weak self] in
-            guard let self, item === self.av.currentItem, self.playing else { return }
-            self.av.play()
+            guard let self else { return }
+            Task { await self.begin(item) }
         }
+    }
+
+    /// Con el ecualizador, macOS tarda unas cuatro décimas en arrancar si se le pide «ya», y nada si se le da una hora exacta.
+    private func begin(_ item: AVPlayerItem) async {
+        let player = av
+        func still() -> Bool { player === av && item === player.currentItem && playing && player.rate == 0 }
+        let limit = Date().addingTimeInterval(2)
+        while still(), player.status != .readyToPlay || item.status != .readyToPlay, item.status != .failed, Date() < limit { try? await Task.sleep(nanoseconds: 2_000_000) }
+        guard still() else { return }
+        // Pedir que se prepare sin estar listo, o ya en marcha, cierra la app.
+        guard player.status == .readyToPlay, item.status == .readyToPlay else { player.play(); return }
+        _ = await player.preroll(atRate: 1)
+        guard still() else { return }
+        player.setRate(1, time: .invalid, atHostTime: CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(value: 40, timescale: 1000)))
     }
 
     private func setVolume() {

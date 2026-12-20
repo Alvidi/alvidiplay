@@ -468,7 +468,24 @@ enum SelfTest {
     }
 
     /// El ecualizador enganchado a un reproductor de verdad.
+    /// «Auto» se queda puesto al cerrar; tocar una barra lo quita y pulsarlo trae otra vez lo recomendado.
+    private static func automatic(_ track: Track) {
+        let box = "alvidiplay.pruebas.\(UUID().uuidString)", saved = UserDefaults(suiteName: box)!
+        defer { saved.removePersistentDomain(forName: box) }
+        let spectrum: [Double] = [-33, -13, -8, -5, -4, -10, -14, -22, -37, -54]
+        func open() -> EqualizerStore { let s = EqualizerStore(defaults: saved); s.spectrum = { _ in spectrum }; return s }
+        let a = open(); a.on = true
+        let best = a.curve(track)
+        check(a.mode == .auto && best.contains { $0 != 0 }, "Auto viene puesto y propone algo")
+        check(open().on && open().mode == .auto, "Auto sigue puesto al volver a abrir")
+        a.move(3, to: 6, from: track)
+        check(a.mode == .manual && a.curve(track)[3] == 6 && a.curve(track)[8] == best[8], "tocar una barra quita Auto")
+        a.mode = .auto
+        check(a.curve(track) == best, "pulsar Auto trae lo recomendado")
+    }
+
     private static func equalizedPlayback(_ track: Track) async {
+        automatic(track)
         let player = Player(remote: false), store = EqualizerStore(defaults: nil)
         player.volume = 0
         player.soundFor = { store.on ? store.setting($0) : nil }
@@ -494,6 +511,34 @@ enum SelfTest {
         _ = await wait(1) { false }
         check(player.av.rate == 0 && !player.playing, "pausar nada más empezar deja todo en silencio")
         player.stop()
+    }
+
+    /// Milisegundos desde que se pide la canción hasta que corre.
+    private static func delay(_ player: Player, _ track: Track, _ list: [Track]) async -> Double {
+        let from = Date()
+        player.play(track, in: list)
+        while player.av.currentTime().seconds < 0.01, Date().timeIntervalSince(from) < 5 { try? await Task.sleep(nanoseconds: 1_000_000) }
+        return Date().timeIntervalSince(from) * 1000 - player.av.currentTime().seconds * 1000
+    }
+    static func starts(_ folder: URL) async {
+        let library = Library(fixedRoot: folder), loudness = LoudnessStore(library: library, defaults: nil), player = Player(remote: false), store = EqualizerStore(defaults: nil)
+        guard await wait(60, until: { library.scanned && loudness.pending == 0 && !library.music.isEmpty }) else { print("no ha acabado de leer la carpeta"); return }
+        player.volume = 0
+        store.spectrum = { loudness.level($0)?.spectrum }
+        player.gainFor = { loudness.gain($0) }
+        player.soundFor = { store.on ? store.setting($0) : nil }
+        var off: [Double] = [], on: [Double] = []
+        for round in 0..<3 { for t in library.music {
+            // Unas veces antes y otras después, para que el disco no favorezca a ninguno.
+            for first in round % 2 == 0 ? [false, true] : [true, false] {
+                store.on = first
+                let ms = await delay(player, t, library.music)
+                if first { on.append(ms) } else { off.append(ms) }
+                player.stop()
+            }
+        } }
+        func text(_ all: [Double]) -> String { let s = all.sorted(); return String(format: "mitad %.0f ms, peor %.0f ms", s[s.count / 2], s.last ?? 0) }
+        print("\(library.music.count) canciones, tres veces cada una"); print("sin ecualizador:", text(off)); print("con automático: ", text(on))
     }
 
     /// Lo que haría el automático con un archivo, medido de verdad después de pasarlo por el ecualizador.

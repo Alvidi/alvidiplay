@@ -19,13 +19,19 @@ struct EqualizerPanel: View {
         let curve = equalizer.curve(player.current), words = equalizer.words(player.current)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Ecualizador").font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ecualizador").font(.headline)
+                    Text(loudness.pending > 0 ? "Analizando \(loudness.pending) más…" : "Para todas las canciones").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Toggle("Ecualizador", isOn: $equalizer.on).toggleStyle(.switch).labelsHidden()
             }
             VStack(alignment: .leading, spacing: 14) {
-                Picker("Sonido", selection: $equalizer.mode) {
-                    ForEach(EqualizerStore.Mode.allCases) { Text($0.rawValue).tag($0) }
+                HStack(spacing: 10) {
+                    AutoButton(on: equalizer.mode == .auto) { equalizer.mode = .auto }
+                    Menu(equalizer.mode == .auto ? "Otros sonidos" : equalizer.mode.rawValue) {
+                        ForEach(EqualizerStore.Mode.allCases.filter { $0 != .auto }) { m in Button(m.rawValue) { equalizer.mode = m } }
+                    }
                 }
                 VStack(spacing: 6) {
                     HStack(spacing: 0) {
@@ -47,6 +53,22 @@ struct EqualizerPanel: View {
         }
         .padding(18).frame(width: 320)
         .tint(Theme.blue)
+    }
+
+    /// Azul mientras manda él. Al tocar una barra se apaga; al pulsarlo vuelve lo recomendado para cada canción.
+    private struct AutoButton: View {
+        let on: Bool
+        let action: () -> Void
+        var body: some View {
+            Button(action: action) {
+                Label("Auto", systemImage: "wand.and.stars").fontWeight(.semibold).foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background { if on { Capsule().fill(Theme.gradient) } else { Capsule().fill(.primary.opacity(0.1)) } }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            .help("Ajusta cada canción sola")
+        }
     }
 
     private static func name(_ n: Int) -> String {
