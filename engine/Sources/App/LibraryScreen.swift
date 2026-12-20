@@ -519,9 +519,18 @@ struct PlaylistScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var player: Player
-    /// nil: el orden puesto a mano.
-    @State private var order: SortOrder?
+    /// Cada lista recuerda su orden, también al cerrar la app.
+    @AppStorage("ordenListas") private var orders: Data = Data()
     @State private var filter = ""
+    /// nil: el orden puesto a mano.
+    private var order: SortOrder? {
+        get { ((try? JSONDecoder().decode([String: String].self, from: orders)) ?? [:])[id.uuidString].flatMap(SortOrder.init) }
+        nonmutating set {
+            var all = (try? JSONDecoder().decode([String: String].self, from: orders)) ?? [:]
+            all[id.uuidString] = newValue?.rawValue
+            orders = (try? JSONEncoder().encode(all)) ?? orders
+        }
+    }
 
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
