@@ -512,6 +512,9 @@ enum SelfTest {
         check(e.songs.map(\.name) == ["Time", "Bohemian Rhapsody (Remastered 2011)", "Canción de Álvaro"] && e.songs[0].seconds == 275, "Música: lee las canciones, sin vídeos")
         check(e.playlists.count == 1 && e.playlists[0].name == "Lo mejor" && e.playlists[0].songs.map(\.name) == ["Bohemian Rhapsody (Remastered 2011)", "Time"], "Música: solo sus listas, en su orden")
         check((try? AppleMusic.read(Data("hola".utf8))) == nil, "Música: avisa si el archivo no es suyo")
+        let txt = "Nombre\tArtista\tÁlbum\tDuración\tTipo\r...Baby One More Time\tBritney Spears\tDisco\t211\tArchivo de audio AAC\rUn clip\tAlguien\t\t100\tArchivo de vídeo MPEG-4\r"
+        let l = try AppleMusic.read(txt.data(using: .utf16)!, name: "1- All")
+        check(l.songs == [AppleMusic.Song(name: "...Baby One More Time", artist: "Britney Spears", album: "Disco", seconds: 211)] && l.playlists.first?.name == "1- All", "Música: lee la lista exportada como texto")
         let time = e.songs[0], queen = e.songs[1]
         let good = AppleMusic.Candidate(id: "jgyShFzdB_Q", title: "Time", artist: "Hans Zimmer", seconds: 276)
         let other = AppleMusic.Candidate(id: "6kDaf9aTXqQ", title: "Afraid of Time", artist: "Hans Zimmer", seconds: 153)

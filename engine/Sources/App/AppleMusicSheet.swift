@@ -26,7 +26,7 @@ final class AppleMusicImport: ObservableObject {
     }
 
     func open(_ url: URL) {
-        do { export = try AppleMusic.read(try Data(contentsOf: url)); fileName = url.lastPathComponent; source = -1; rows = []; problem = nil }
+        do { export = try AppleMusic.read(try Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent); fileName = url.lastPathComponent; source = -1; rows = []; problem = nil }
         catch { problem = error.localizedDescription }
     }
 
@@ -126,11 +126,11 @@ struct AppleMusicSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("AlvidiPlay no entra en la app Música: lee una copia que exportas tú. No hace falta ningún permiso.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Label("En Música: Archivo › Biblioteca › Exportar biblioteca…", systemImage: "1.circle.fill")
-            Label("Para una sola lista: elígela y Archivo › Biblioteca › Exportar lista…, en formato XML.", systemImage: "2.circle.fill")
+            Label("Para una sola lista: elígela y Archivo › Biblioteca › Exportar lista…, en «Texto Unicode» o XML.", systemImage: "2.circle.fill")
             Label("Elige aquí ese archivo, o arrástralo a esta ventana.", systemImage: "3.circle.fill")
             Button("Elegir el archivo…") {
                 let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.xml, .propertyList]
+                panel.allowedContentTypes = [.xml, .propertyList, .plainText]
                 if panel.runModal() == .OK, let url = panel.url { work.open(url) }
             }.buttonStyle(.borderedProminent).padding(.top, 4)
         }

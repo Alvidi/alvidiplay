@@ -34,7 +34,7 @@ if CommandLine.arguments.dropFirst().first == "pruebas" {
 } else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "applemusic" {
     // «AlvidiPlay applemusic ARCHIVO.xml»: qué encontraría en YouTube Music cada canción de la exportación. No baja nada.
     Task {
-        let export = try AppleMusic.read(try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+        let file = URL(fileURLWithPath: CommandLine.arguments[2]); let export = try AppleMusic.read(try Data(contentsOf: file), name: file.deletingPathExtension().lastPathComponent)
         print("\(export.songs.count) canciones, listas: \(export.playlists.map { "\($0.name) (\($0.songs.count))" }.joined(separator: ", "))")
         let tool = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AlvidiPlay/yt-dlp")
         for song in export.songs.prefix(Int(CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "10") ?? 10) {

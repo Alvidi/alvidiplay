@@ -10,8 +10,10 @@ enum AppleMusic {
     struct Candidate: Sendable, Equatable { var id: String, title: String, artist: String, album = "", seconds: Double? }
     enum Verdict: Equatable { case sure(Candidate), doubtful([Candidate]), missing }
 
-    static func read(_ data: Data) throws -> Export {
-        guard let root = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any], let all = root["Tracks"] as? [String: [String: Any]] else {
+    static func read(_ data: Data, name: String = "") throws -> Export {
+        guard let root = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any], let all = root["Tracks"] as? [String: [String: Any]] else {
+            // «Exportar lista…» en texto: tabulado, en UTF-16, con los títulos en el idioma del Mac.
+            if let songs = text(data), !songs.isEmpty { return Export(songs: songs, playlists: name.isEmpty ? [] : [(name, songs)]) }
             throw NSError(domain: "AlvidiPlay", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ese archivo no es una exportación de la app Música."])
         }
         var byID: [Int: Song] = [:], order: [(Int, Song)] = []
@@ -34,6 +36,24 @@ enum AppleMusic {
         }
         // Si es una sola lista exportada, sus canciones son todas.
         return out
+    }
+
+    /// El texto de «Exportar lista…»: la primera fila dice qué es cada columna.
+    static func text(_ data: Data) -> [Song]? {
+        let raw = [String.Encoding.utf16, .utf8, .macOSRoman].lazy.compactMap { String(data: data, encoding: $0) }.first { $0.contains("\t") }
+        guard let raw else { return nil }
+        let lines = raw.split(whereSeparator: { $0 == "\r" || $0 == "\n" || $0 == "\r\n" }).map { $0.components(separatedBy: "\t") }
+        guard let head = lines.first?.map({ Groups.plain($0.trimmingCharacters(in: .whitespaces)) }) else { return nil }
+        func column(_ names: [String]) -> Int? { head.firstIndex { names.contains($0) } }
+        guard let name = column(["nombre", "name", "nom", "titel", "nome"]) else { return nil }
+        let artist = column(["artista", "artist", "artiste", "interpret"]), album = column(["album"])
+        let time = column(["duracion", "time", "duration", "duree", "dauer", "durata"]), kind = column(["tipo", "kind", "type", "art"])
+        return lines.dropFirst().compactMap { f in
+            func at(_ i: Int?) -> String { i.flatMap { $0 < f.count ? f[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "" }
+            let title = at(name)
+            guard !title.isEmpty, !Groups.plain(at(kind)).contains("video") else { return nil }
+            return Song(name: title, artist: at(artist), album: at(album), seconds: Double(at(time)))
+        }
     }
 
     static func query(_ s: Song) -> String { [s.artist, s.name].filter { !$0.isEmpty }.joined(separator: " ") }
