@@ -7,10 +7,13 @@ struct DownloadScreen: View {
     @State private var mode: DownloadMode = .audio
     @State private var hint: String?
     @AppStorage("calidadVideo") private var quality = 2160
+    @State private var importing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ScreenHeader(title: "Descargar de YouTube") { EmptyView() }
+            ScreenHeader(title: "Descargar de YouTube") {
+                Button { importing = true } label: { Label("Traer de Apple Music…", systemImage: "music.note.house") }
+            }
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
@@ -58,6 +61,7 @@ struct DownloadScreen: View {
                 ScrollView { LazyVStack(spacing: 6) { ForEach(downloader.jobs) { JobRow(job: $0) } }.padding(8) }.glass(18)
             }
         }
+        .sheet(isPresented: $importing) { AppleMusicSheet() }
     }
 
     private func add() {

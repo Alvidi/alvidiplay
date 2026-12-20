@@ -31,6 +31,19 @@ if CommandLine.arguments.dropFirst().first == "pruebas" {
     // «AlvidiPlay arranque CARPETA»: cuánto tarda en sonar cada canción, sin ecualizador y con él. En silencio.
     Task { @MainActor in await SelfTest.starts(URL(fileURLWithPath: CommandLine.arguments[2])); exit(0) }
     RunLoop.main.run()
+} else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "applemusic" {
+    // «AlvidiPlay applemusic ARCHIVO.xml»: qué encontraría en YouTube Music cada canción de la exportación. No baja nada.
+    Task {
+        let export = try AppleMusic.read(try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+        print("\(export.songs.count) canciones, listas: \(export.playlists.map { "\($0.name) (\($0.songs.count))" }.joined(separator: ", "))")
+        let tool = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AlvidiPlay/yt-dlp")
+        for song in export.songs.prefix(Int(CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "10") ?? 10) {
+            let found = (try? await AppleMusic.search(song, tool: tool) { p, a in Data(try await CommandRunner().run(p, a).output.utf8) }) ?? []
+            print(song.artist, "-", song.name, "=>", AppleMusic.judge(song, found))
+        }
+        exit(0)
+    }
+    RunLoop.main.run()
 } else if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "ecualizador" {
     // «AlvidiPlay ecualizador ARCHIVO…»: qué haría el automático con cada uno y cómo queda. Solo lee.
     Task { @MainActor in
