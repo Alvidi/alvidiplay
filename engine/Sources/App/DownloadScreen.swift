@@ -173,6 +173,9 @@ struct OptionsScreen: View {
     @EnvironmentObject private var tool: DownloadTool
     @EnvironmentObject private var loudness: LoudnessStore
     @State private var checking = false
+    @AppStorage("agentes") private var agentsOn = true
+    @State private var linked = AgentSetup.connected
+    @State private var agentNote: String?
     @AppStorage("fundido") private var fadeOn = false
     @AppStorage("segundosFundido") private var fadeLength = 6.0
 
@@ -195,6 +198,19 @@ struct OptionsScreen: View {
                         Text("\(Int(fadeLength)) s").monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
                     }
                     Toggle("Fundido entre canciones", isOn: $fadeOn).toggleStyle(.switch).labelsHidden()
+                }
+                box("Agentes", "sparkles", agentNote ?? "Deja que Claude ordene tu música: grupos, listas y descargas. Nunca borra sin preguntarte aquí.") {
+                    if agentsOn {
+                        Button("Copiar para Claude Code") {
+                            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(AgentSetup.command, forType: .string)
+                            agentNote = "Copiado. Pégalo una vez en el Terminal."
+                        }
+                        Button(linked ? "Desconectar Claude" : "Conectar Claude") {
+                            do { try AgentSetup.set(!linked); linked = AgentSetup.connected; agentNote = "Hecho. Cierra la app de Claude con ⌘Q y vuelve a abrirla." }
+                            catch { agentNote = error.localizedDescription }
+                        }
+                    }
+                    Toggle("Agentes", isOn: $agentsOn).toggleStyle(.switch).labelsHidden().onChange(of: agentsOn) { _, on in model.agents.open(on) }
                 }
                 if tool.status == .ready {
                     box("Descargador de YouTube", "arrow.down.circle.fill",

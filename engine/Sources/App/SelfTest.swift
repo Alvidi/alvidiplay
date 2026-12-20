@@ -42,6 +42,7 @@ enum SelfTest {
             try await downloads(box, samples)
             try await playback(box)
             try await loudness(box)
+            try await links(box, samples)
             try await editing(box, samples)
         } catch { check(false, "error inesperado: \(error)") }
         print(failures == 0 ? "TODO BIEN" : "\(failures) FALLOS")
@@ -166,6 +167,25 @@ enum SelfTest {
         check(Groups.renamed("Dragon ball GT", from: "Dragon Ball", to: "Bola de Dragón") == "Bola de Dragón GT" && Groups.renamed("dragonball gt", from: "Dragon Ball GT", to: "DB") == "DB"
               && Groups.renamed("Arcane", from: "Dragon Ball", to: "X") == "Arcane", "cambia el nombre de un mundo entero")
         check(ideas("xyz") == [] && !ideas("Arcane").contains("arcane"), "no recomienda lo que no pega ni lo ya escrito")
+    }
+
+    /// El enlace de YouTube de cada canción: se guarda al bajarla y sigue ahí después de editarla.
+    private static func links(_ box: URL, _ samples: URL) async throws {
+        let root = box.appendingPathComponent("Enlaces"), page = YouTubeLink.page("jNQXAC9IVRw")
+        let library = Library(fixedRoot: root)
+        for (file, mode, folder) in [("a.m4a", DownloadMode.audio, "Música"), ("v.mp4", .videoOnly, "Vídeo")] {
+            _ = try await MediaFinisher.finish([samples.appendingPathComponent(file)], mode: mode, info: .init(title: "Enlazada", artist: "", source: page), into: root.appendingPathComponent(folder))
+        }
+        check(await wait { library.tracks.count == 2 } && library.tracks.allSatisfy { $0.youtube == "jNQXAC9IVRw" }, "guarda el enlace de YouTube en canciones y vídeos")
+        for t in library.tracks {
+            let new = try await library.edit(t, tags: .init(title: "Otra", artist: "Alguien", album: "Grupo"))
+            check(new.youtube == "jNQXAC9IVRw", "el enlace sigue al editar (\(t.kind.rawValue))")
+        }
+        let fresh = Library(fixedRoot: root)
+        check(await wait { fresh.tracks.count == 2 } && fresh.tracks.allSatisfy { $0.youtube == "jNQXAC9IVRw" && $0.title == "Otra" }, "y sigue dentro del archivo")
+        let stays = ["https://www.youtube.com/watch?v=a", "https://music.youtube.com/", "https://accounts.google.com/x", "https://accounts.google.es/x", "https://consent.youtube.com/m"]
+        let leaves = ["https://example.com/", "https://youtube.com.malo.com/", "https://accounts.google.malo.com/", "https://notyoutube.com/", "file:///etc/hosts", "javascript:alert(1)"]
+        for u in stays + leaves { check(Browser.stays(URL(string: u)!) == stays.contains(u), "YouTube se queda en la app y lo demás no: \(u)") }
     }
 
     private static func editing(_ box: URL, _ samples: URL) async throws {

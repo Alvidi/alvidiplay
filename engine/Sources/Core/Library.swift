@@ -21,6 +21,8 @@ final class Library: ObservableObject {
 
     @Published var saveError: String?
 
+    /// Ya se ha leído la carpeta entera al menos una vez.
+    private(set) var scanned = false
     private let defaults: UserDefaults?
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var scanTask: Task<Void, Never>?
@@ -51,7 +53,7 @@ final class Library: ObservableObject {
             try FileManager.default.createDirectory(
                 at: folder.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: true)
         }
-        if folder != root { tracks = []; cache = [:]; load(from: folder) }
+        if folder != root { scanned = false; tracks = []; cache = [:]; load(from: folder) }
         root = folder
         folderMissing = false
         defaults?.set(folder.path, forKey: Self.rootKey)
@@ -114,7 +116,7 @@ final class Library: ObservableObject {
         save()
 
         var changed = Track(id: id, url: final, kind: track.kind, title: tags.title, artist: tags.artist, album: tags.album,
-                            duration: track.duration, added: track.added, modified: Date())
+                            youtube: track.youtube, duration: track.duration, added: track.added, modified: Date())
         if let i = tracks.firstIndex(where: { $0.id == track.id }) {
             changed.added = tracks[i].added
             tracks[i] = changed
@@ -280,6 +282,7 @@ final class Library: ObservableObject {
         // Solo al abrir, cuando todavía no suena nada ni hay cola.
         if tracks.isEmpty, !stillCopying, renameOld(found) { rescan(after: 0); return }
         tracks = found.sorted { $0.added > $1.added }
+        scanned = true
         // Un archivo que todavía se está copiando no se puede leer aún: se vuelve a mirar en un momento.
         if stillCopying { rescan(after: 3) }
     }
@@ -334,6 +337,7 @@ final class Library: ObservableObject {
                      title: await text(.commonIdentifierTitle) ?? file.url.deletingPathExtension().lastPathComponent,
                      artist: artist ?? "",
                      album: await text(.commonIdentifierAlbumName) ?? "",
+                     youtube: await text(.iTunesMetadataUserComment).flatMap(YouTubeLink.id),
                      duration: duration.seconds, added: file.arrived, modified: file.modified)
     }
 

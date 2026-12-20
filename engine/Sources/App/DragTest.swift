@@ -39,6 +39,9 @@ enum DragTest {
     private static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
     private static func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
 
+    /// Altura a la que cae la primera lista en la barra de la izquierda.
+    private static let firstList: CGFloat = 335
+
     static func run() async -> Bool {
         let model = AppModel()
         guard CommandLine.arguments.contains("--carpeta") else { print("Falta --carpeta"); return false }
@@ -109,15 +112,15 @@ enum DragTest {
         func check(_ good: Bool, _ what: String) { print((good ? "bien   " : "FALLA  ") + what); ok = ok && good }
         let titles = model.library.music.map(\.title)
         guard titles.count > 4 else { print("hacen falta canciones"); return false }
-        if let b = await items([2]) { await drop(b, fromTop: 299) }
+        if let b = await items([2]) { await drop(b, fromTop: firstList) }
         check(inList() == [titles[2]], "una canción arrastrada entra en la lista: \(inList())")
         for x in [235.0, 262, 420, 700, 1010, 1085] { // altavoz, carátula, texto, vacío, fecha y duración
             check(await items([1], x: x) != nil, "se coge la fila por x = \(Int(x))")
         }
         check(await items([1], move: 0) == nil && model.player.current == nil, "un clic sin mover no arrastra ni reproduce")
-        if let b = await items([0, 3]) { await drop(b, fromTop: 299) }
+        if let b = await items([0, 3]) { await drop(b, fromTop: firstList) }
         check(inList() == [titles[2], titles[0], titles[3]], "varias a la vez, en orden: \(inList())")
-        if let b = await items([0]) { await drop(b, fromTop: 299) }
+        if let b = await items([0]) { await drop(b, fromTop: firstList) }
         check(inList().count == 3 && model.alert?.contains("ya está en la lista") == true, "soltar una repetida no la duplica y avisa: \(model.alert ?? "")")
         if CommandLine.arguments.contains("--fotos") { await pause(1) }
         model.alert = nil
@@ -126,7 +129,7 @@ enum DragTest {
         func twice() async {
             for n in 1...2 {
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: 740 - 299), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: 740 - firstList), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1)!)
                 }
             }
@@ -261,9 +264,9 @@ enum DragTest {
             await pause(0.6)
         }
         let here = model.screen
-        await carry(299, by: 76)
+        await carry(firstList, by: 76)
         check(names() == [before[1], before[2], before[0]], "bajar una lista dos puestos: \(names())")
-        await carry(299 + 72, by: -300)
+        await carry(firstList + 72, by: -300)
         check(names() == before, "subirla hasta arriba: \(names())")
         check(model.screen == here, "arrastrar una lista no la abre")
         check(Library(fixedRoot: model.library.root!).playlists.map(\.name) == before, "el orden de las listas se guarda")
@@ -302,6 +305,22 @@ enum DragTest {
             guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        if CommandLine.arguments.contains("--youtube") {
+            func page(_ name: String) async {
+                await shoot(name)
+                if let image = try? await model.browser.web.takeSnapshot(configuration: nil), let tiff = image.tiffRepresentation {
+                    try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + "-web.png"))
+                }
+                print("youtube:", name, model.browser.web.url?.absoluteString ?? "-", model.browser.video ?? "sin vídeo", model.browser.problem ?? "")
+            }
+            model.screen = .browse; await pause(8); await page("16-youtube")
+            model.openYouTube("jNQXAC9IVRw"); await pause(8); await page("17-video")
+            let menu = NSHostingView(rootView: GrabMenu(quality: .constant(2160), before: nil) { _ in }.environmentObject(model.tool))
+            menu.appearance = NSAppearance(named: .darkAqua); menu.wantsLayer = true; menu.layer?.backgroundColor = NSColor.darkGray.cgColor
+            menu.frame.size = menu.fittingSize
+            window.contentView?.addSubview(menu); await shoot("18-opciones-de-bajar", menu); menu.removeFromSuperview()
+            return
         }
         let keep = UserDefaults.standard.string(forKey: "ordenBiblioteca")
         model.player.volume = 0

@@ -4,6 +4,8 @@ import AppKit
 if CommandLine.arguments.dropFirst().first == "pruebas" {
     Task { @MainActor in exit(await SelfTest.run() ? 0 : 1) }
     RunLoop.main.run()
+} else if CommandLine.arguments.dropFirst().first == "mcp" {
+    MCPServer.run()
 } else if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "youtube" {
     Task { @MainActor in exit(await SelfTest.youtube(CommandLine.arguments[2], CommandLine.arguments[3]) ? 0 : 1) }
     RunLoop.main.run()

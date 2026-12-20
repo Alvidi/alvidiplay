@@ -16,6 +16,8 @@ struct Track: Identifiable, Hashable, Sendable {
     var artist: String
     /// En la app se llama «Grupo»: el mundo al que pertenece (ver Groups.swift).
     var album: String = ""
+    /// El vídeo de YouTube del que salió, si se sabe: va en el comentario del archivo.
+    var youtube: String?
     var duration: Double
     var added: Date
     /// Cuándo cambió el archivo: así una carátula nueva no se confunde con la vieja.

@@ -504,6 +504,10 @@ struct TrackMenu: View {
             }
             if let playlist { Button("Quitar de esta lista") { library.update(playlist) { $0.items.removeAll { ids.contains($0) } } } }
             Divider()
+            if tracks.count == 1, let video = tracks[0].youtube {
+                Button("Abrir en YouTube") { model.openYouTube(video) }
+                Button("Copiar el enlace") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(YouTubeLink.page(video), forType: .string) }
+            }
             Button("Enseñar en el Finder") { NSWorkspace.shared.activateFileViewerSelecting(tracks.map(\.url)) }
             Button("Borrar…", role: .destructive) { model.trashing = tracks }
         }

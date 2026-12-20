@@ -1,10 +1,12 @@
 import AppKit
+import Combine
 import SwiftUI
+import WebKit
 
 /// Todo lo que comparte la app.
 @MainActor
 final class AppModel: ObservableObject {
-    enum Screen: Hashable { case music, videos, playlist(UUID), download, options }
+    enum Screen: Hashable { case music, videos, playlist(UUID), browse, download, options }
     enum Sheet: Identifiable {
         case edit(Track), newPlaylist([String]), rename(String, (String) -> Void)
         var id: String {
@@ -43,6 +45,9 @@ final class AppModel: ObservableObject {
 
     let library: Library
     let player = Player()
+    let browser = Browser()
+    private(set) lazy var agents = AgentDesk(self)
+    private var watching: AnyCancellable?
     let tool: DownloadTool
     let downloader: Downloader
     let loudness: LoudnessStore
@@ -74,6 +79,13 @@ final class AppModel: ObservableObject {
             let d = UserDefaults.standard
             return d.bool(forKey: "fundido") ? d.object(forKey: "segundosFundido") as? Double ?? 6 : 0
         }
+        // Que no suenen a la vez la página y el reproductor: manda lo último que se pone.
+        browser.started = { [player] in if player.playing { player.pause() } }
+        watching = player.$playing.removeDuplicates().sink { [browser] on in if on { browser.pause() } }
+        // En las pruebas solo se abre si se le da un enchufe aparte.
+        if fixed == nil || ProcessInfo.processInfo.environment["ALVIDIPLAY_ENCHUFE"] != nil {
+            agents.open(fixed != nil || UserDefaults.standard.object(forKey: "agentes") as? Bool ?? true)
+        }
         // Atrás y adelante deslizando dos dedos, o con los botones laterales del ratón, como en Safari y en el Finder.
         gestures = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.gesture(event) ?? false } ? nil : event
@@ -81,7 +93,7 @@ final class AppModel: ObservableObject {
         // Espacio pausa y sigue; las flechas atrasan o adelantan 10 segundos. Nada de esto mientras se escribe.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard [49, 123, 124].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, event.window?.attachedSheet == nil, event.window?.sheetParent == nil,
-                  !(event.window?.firstResponder is NSTextView) else { return event }
+                  !(event.window?.firstResponder is NSTextView), !Self.inPage(event.window?.firstResponder) else { return event }
             return MainActor.assumeIsolated {
                 guard let self, self.player.current != nil else { return event }
                 if event.keyCode == 49 { if !event.isARepeat { self.player.toggle() } }
@@ -89,6 +101,20 @@ final class AppModel: ObservableObject {
                 return nil
             }
         }
+    }
+
+    /// Con el cursor en la página de YouTube, las teclas son suyas.
+    private static func inPage(_ r: NSResponder?) -> Bool {
+        var view = r as? NSView
+        while let v = view { if v is WKWebView { return true }; view = v.superview }
+        return false
+    }
+
+    /// Enseña el vídeo en el YouTube de dentro de la app.
+    func openYouTube(_ video: String) {
+        search = ""; nowPlayingOpen = false
+        browser.open(video: video)
+        screen = .browse
     }
 
     // MARK: Atrás y adelante
@@ -105,13 +131,14 @@ final class AppModel: ObservableObject {
         if case .playlist(let id) = p.screen { return library.playlists.contains { $0.id == id } }
         return true
     }
-    var canGoBack: Bool { !search.isEmpty || past.contains { exists($0) && $0 != place } }
+    var canGoBack: Bool { !search.isEmpty || (screen == .browse && browser.canGoBack) || past.contains { exists($0) && $0 != place } }
     var canGoForward: Bool { future.contains { exists($0) && $0 != place } }
 
     func back() {
         // Primero se cierra lo que está encima: lo que suena o los resultados de buscar.
         if nowPlayingOpen { nowPlayingOpen = false; return }
         if !search.isEmpty { search = ""; return }
+        if screen == .browse, browser.canGoBack { browser.web.goBack(); return }
         guard canGoBack else { return }
         while let last = past.popLast() {
             guard exists(last), last != place else { continue }
@@ -144,7 +171,7 @@ final class AppModel: ObservableObject {
             return true
         default:
             // Respeta el ajuste del trackpad «Deslizar entre páginas».
-            guard NSEvent.isSwipeTrackingFromScrollEventsEnabled, event.hasPreciseScrollingDeltas else { return false }
+            guard screen != .browse || !search.isEmpty, NSEvent.isSwipeTrackingFromScrollEventsEnabled, event.hasPreciseScrollingDeltas else { return false }
             if event.phase == .began { slide = .zero; slid = false }
             guard event.phase == .began || event.phase == .changed, !slid else { return false }
             let way: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
@@ -202,9 +229,10 @@ final class AppModel: ObservableObject {
     func inGroup(_ tracks: [Track]) -> [Track] { group.map { g in tracks.filter { Groups.belongs($0.album, to: g) } } ?? tracks }
 
     /// Cambia el nombre del grupo en todas sus canciones y vídeos: dentro de cada archivo y en su nombre.
-    func rename(group old: String, to new: String) async {
+    @discardableResult
+    func rename(group old: String, to new: String) async -> [String] {
         let name = new.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !Groups.key(name).isEmpty, name != old else { return }
+        guard !Groups.key(name).isEmpty, name != old else { return [] }
         var failed: [String] = []
         for track in library.tracks where Groups.belongs(track.album, to: old) {
             var tags = track.tags
@@ -215,6 +243,7 @@ final class AppModel: ObservableObject {
         func fix(_ p: inout Place) { p.group = p.group.map { Groups.renamed($0, from: old, to: name) } }
         fix(&place); for i in past.indices { fix(&past[i]) }; for i in future.indices { fix(&future[i]) }
         if !failed.isEmpty { alert = "No he podido cambiar el grupo en: \(failed.joined(separator: ", "))." }
+        return failed
     }
 
     /// Enseña en Música o en Vídeos todo lo del grupo.

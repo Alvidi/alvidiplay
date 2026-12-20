@@ -60,6 +60,7 @@ struct RootView: View {
                     case .music: LibraryScreen(kind: .music).id(Track.Kind.music)
                     case .videos: LibraryScreen(kind: .video).id(Track.Kind.video)
                     case .playlist(let id): PlaylistScreen(id: id).id(id)
+                    case .browse: BrowserScreen(browser: model.browser)
                     case .download: DownloadScreen().padding(.horizontal, 14)
                     case .options: OptionsScreen().padding(.horizontal, 14)
                     }
@@ -124,13 +125,14 @@ struct Sidebar: View {
             .padding(.bottom, 12)
             // ⌘F va al buscador de la pantalla; donde no hay, a este.
             .onChange(of: model.findPressed) { _, _ in
-                if !model.search.isEmpty || model.screen == .download || model.screen == .options { searching = true }
+                if !model.search.isEmpty || [.browse, .download, .options].contains(model.screen) { searching = true }
             }
 
             heading("Biblioteca")
             SidebarRow(screen: .music, title: "Música", symbol: "music.note", count: library.music.count)
             SidebarRow(screen: .videos, title: "Vídeos", symbol: "play.rectangle", count: library.videos.count)
             heading("YouTube").padding(.top, 14)
+            SidebarRow(screen: .browse, title: "Ver YouTube", symbol: "globe")
             SidebarRow(screen: .download, title: "Descargar", symbol: "arrow.down.circle", count: downloader.jobs.filter(\.active).count)
             HStack {
                 heading("Listas")
