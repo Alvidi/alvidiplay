@@ -38,6 +38,14 @@ final class DJMode: ObservableObject {
         let name: String
         let tracks: [Track]
         let player: Player
+        /// Todo lo que se puede elegir para mezclar, con lo propuesto incluido.
+        var choices: [Choice] = []
+    }
+    struct Choice: Hashable {
+        let name: String
+        let symbol: String
+        let tracks: [Track]
+        var songs: Int { tracks.filter { $0.kind == .music }.count }
     }
     @Published var asking: Request?
 
@@ -48,15 +56,15 @@ final class DJMode: ObservableObject {
     }
 
     /// Antes de empezar, se pregunta qué apetece.
-    func request(_ name: String, tracks: [Track], player: Player) {
-        guard tracks.contains(where: { $0.kind == .music }) else { return }
-        asking = Request(name: name, tracks: tracks, player: player)
+    func request(_ name: String, tracks: [Track], player: Player, choices: [Choice] = []) {
+        guard tracks.contains(where: { $0.kind == .music }) || choices.contains(where: { $0.songs > 0 }) else { return }
+        asking = Request(name: name, tracks: tracks, player: player, choices: choices)
     }
 
-    func begin(_ r: Request, style: DJStyle) {
+    func begin(_ r: Request, choice: Choice? = nil, style: DJStyle) {
         Self.lastStyle = style
         asking = nil
-        start(r.name, tracks: r.tracks, player: r.player, style: style)
+        start(choice?.name ?? r.name, tracks: choice?.tracks ?? r.tracks, player: r.player, style: style)
     }
 
     nonisolated static var cacheFolder: URL {
@@ -94,11 +102,45 @@ final class DJMode: ObservableObject {
     }
 
     /// El botón de la barra: entra con lo que suena (o con toda la música) y, si ya está, sale.
-    func toggle(player: Player, library: Library) {
+    func toggle(player: Player, library: Library, screen: AppModel.Screen, plays: [String: Listening.Plays] = [:]) {
         if active { stop(); return }
+        let (name, tracks) = Self.source(player: player, library: library, screen: screen, listening: plays)
+        request(name, tracks: tracks, player: player,
+                choices: Self.choices(player: player, library: library, listening: plays))
+    }
+
+    /// Las listas que se pueden mezclar: lo que suena, las tuyas, las automáticas y toda la música.
+    static func choices(player: Player, library: Library, listening: [String: Listening.Plays]) -> [Choice] {
+        var all: [Choice] = []
         let queue = player.queue.filter { $0.kind == .music }
-        if !queue.isEmpty { request("Lo que suena", tracks: queue, player: player) }
-        else { request("Toda la música", tracks: library.music, player: player) }
+        if !queue.isEmpty { all.append(Choice(name: "Lo que suena", symbol: "play.circle", tracks: queue)) }
+        for list in library.playlists {
+            all.append(Choice(name: list.name, symbol: "music.note.list", tracks: library.tracks(in: list)))
+        }
+        for list in Taste.Smart.allCases {
+            all.append(Choice(name: list.rawValue, symbol: list.symbol, tracks: Taste.smart(list, library.tracks, listening)))
+        }
+        all.append(Choice(name: "Toda la música", symbol: "music.note", tracks: library.music))
+        return all.filter { $0.songs > 0 }
+    }
+
+    /// Qué mezcla el DJ: la lista que tienes abierta; si no hay ninguna, lo que suena; si no, toda la música.
+    static func source(player: Player, library: Library, screen: AppModel.Screen,
+                       listening: [String: Listening.Plays]) -> (String, [Track]) {
+        switch screen {
+        case .playlist(let id):
+            if let list = library.playlists.first(where: { $0.id == id }) {
+                let songs = library.tracks(in: list).filter { $0.kind == .music }
+                if !songs.isEmpty { return (list.name, songs) }
+            }
+        case .smart(let list):
+            let songs = Taste.smart(list, library.tracks, listening).filter { $0.kind == .music }
+            if !songs.isEmpty { return (list.rawValue, songs) }
+        default: break
+        }
+        let queue = player.queue.filter { $0.kind == .music }
+        if !queue.isEmpty { return ("Lo que suena", queue) }
+        return ("Toda la música", library.music)
     }
 
     /// Dónde va el pulso: 0 justo en el golpe, hasta 1 antes del siguiente. nil si no hay ritmo.
@@ -288,9 +330,11 @@ struct DJButton: View {
     @ObservedObject var dj = DJMode.shared
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var listening: Listening
 
     var body: some View {
-        Button { dj.toggle(player: player, library: library) } label: {
+        Button { dj.toggle(player: player, library: library, screen: model.screen, plays: listening.plays) } label: {
             TimelineView(.animation(paused: !dj.active)) { _ in
                 let phase = dj.beatPhase()
                 // Golpe y caída rápida en cada beat; sin ritmo todavía (analizando), un latido suave.
@@ -355,10 +399,16 @@ struct DJSetupHost: View {
 struct DJSetupSheet: View {
     let request: DJMode.Request
     @State private var style = DJMode.lastStyle
+    @State private var choice: DJMode.Choice?
+    @State private var more = false
     // Los mismos ajustes que usa el reproductor normal al pasar de una canción a otra.
     @AppStorage("fundido") private var fadeOn = false
     @AppStorage("segundosFundido") private var fadeLength = 6.0
     @Environment(\.dismiss) private var dismiss
+    private var chosen: DJMode.Choice {
+        choice ?? request.choices.first { $0.name == request.name }
+            ?? DJMode.Choice(name: request.name, symbol: "music.note.list", tracks: request.tracks)
+    }
 
     private static let moods: [(DJStyle.Mood, String, String, String)] = [
         (.calm, "Tranquilo", "leaf.fill", "Energía pareja y mezclas suaves"),
@@ -373,7 +423,16 @@ struct DJSetupSheet: View {
                 Image(systemName: "opticaldisc.fill").font(.system(size: 30)).foregroundStyle(Theme.gradient)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("¿Qué te apetece?").font(.title2.bold())
-                    Text("Modo DJ con «\(request.name)»").foregroundStyle(.secondary)
+                    // Qué lista mezcla: la que tenías abierta, y se puede cambiar aquí mismo.
+                    Menu {
+                        ForEach(request.choices, id: \.name) { c in
+                            Button { choice = c } label: { Label("\(c.name) · \(c.songs)", systemImage: c.symbol) }
+                        }
+                    } label: {
+                        Text("DJ con: \(chosen.name) · \(chosen.songs) \(chosen.songs == 1 ? "canción" : "canciones")")
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .disabled(request.choices.count < 2)
                 }
             }
             HStack(spacing: 10) {
@@ -395,6 +454,8 @@ struct DJSetupSheet: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
+            DisclosureGroup("Más opciones", isExpanded: $more) {
+            VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Efectos").font(.headline)
                 Toggle("Mezclas largas, con el cambio de graves marcado", isOn: $style.longMixes)
@@ -418,10 +479,13 @@ struct DJSetupSheet: View {
                             : "Sin el DJ, cada canción termina antes de que empiece la otra.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            }
+            .padding(.top, 8)
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Empezar") { DJMode.shared.begin(request, style: style) }
+                Button("Empezar") { DJMode.shared.begin(request, choice: chosen, style: style) }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }
