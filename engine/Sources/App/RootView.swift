@@ -35,10 +35,12 @@ struct RootView: View {
             }
         } message: { _ in Text("Las canciones no se borran, solo la lista.") }
         .confirmationDialog(model.trashing.count == 1 ? "¿Borrar «\(model.trashing[0].title)»?" : "¿Borrar \(model.trashing.count) elementos?",
-                            isPresented: Binding(get: { !model.trashing.isEmpty }, set: { if !$0 { model.trashing = [] } }), presenting: model.trashing) { tracks in
-            Button("Borrar", role: .destructive) { tracks.forEach(model.trash) }
+                            isPresented: Binding(get: { !model.trashing.isEmpty }, set: { if !$0 { model.trashing = []; model.keeping = nil } }), presenting: model.trashing) { tracks in
+            let keep = model.keeping
+            Button("Borrar", role: .destructive) { tracks.forEach { model.trash($0, keeping: keep) } }
         } message: { tracks in
-            Text("Se va de AlvidiPlay y \(tracks.count == 1 ? "el archivo pasa" : "los archivos pasan") a la Papelera del Mac.")
+            Text("Se va de AlvidiPlay y \(tracks.count == 1 ? "el archivo pasa" : "los archivos pasan") a la Papelera del Mac."
+                 + (model.keeping.map { " En tus listas, su sitio lo ocupa «\($0.title)»." } ?? ""))
         }
         .onChange(of: library.saveError) { _, error in if let error { model.alert = "No he podido guardar tus listas: \(error)"; library.saveError = nil } }
         .task {
@@ -68,6 +70,7 @@ struct RootView: View {
                     case .browse: BrowserScreen(browser: model.browser)
                     case .download: DownloadScreen().padding(.horizontal, 14)
                     case .options: OptionsScreen().padding(.horizontal, 14)
+                    case .repeats: RepeatsScreen(repeats: model.repeats)
                     }
                     }
                 }
@@ -138,13 +141,14 @@ struct Sidebar: View {
             .padding(.bottom, 12)
             // ⌘F va al buscador de la pantalla; donde no hay, a este.
             .onChange(of: model.findPressed) { _, _ in
-                if !model.search.isEmpty || [.home, .browse, .download, .options].contains(model.screen) { searching = true }
+                if !model.search.isEmpty || [.home, .browse, .download, .options, .repeats].contains(model.screen) { searching = true }
             }
 
             SidebarRow(screen: .home, title: "Inicio", symbol: "house")
             heading("Biblioteca").padding(.top, 14)
             SidebarRow(screen: .music, title: "Música", symbol: "music.note", count: library.music.count)
             SidebarRow(screen: .videos, title: "Vídeos", symbol: "play.rectangle", count: library.videos.count)
+            RepeatsRow(repeats: model.repeats)
             heading("YouTube").padding(.top, 14)
             SidebarRow(screen: .browse, title: "YouTube Music", symbol: "play.circle")
             SidebarRow(screen: .download, title: "Descargar", symbol: "arrow.down.circle", count: downloader.jobs.filter(\.active).count)
@@ -171,6 +175,17 @@ struct Sidebar: View {
 
     private func heading(_ text: String) -> some View {
         Text(text).font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 10)
+    }
+}
+
+/// Solo sale si hay repetidas (o si se está mirando esa pantalla).
+private struct RepeatsRow: View {
+    @ObservedObject var repeats: Repeats
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        if !repeats.groups.isEmpty || model.screen == .repeats {
+            SidebarRow(screen: .repeats, title: "Repetidas", symbol: "square.on.square", count: repeats.groups.count)
+        }
     }
 }
 

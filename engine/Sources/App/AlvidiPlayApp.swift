@@ -1,12 +1,13 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// Todo lo que comparte la app.
 @MainActor
 final class AppModel: ObservableObject {
-    enum Screen: Hashable { case home, music, videos, playlist(UUID), browse, download, options }
+    enum Screen: Hashable { case home, music, videos, playlist(UUID), browse, download, options, repeats }
     enum Sheet: Identifiable {
         case edit(Track, TagEditor.Tags? = nil), newPlaylist([String]), rename(String, (String) -> Void)
         var id: String {
@@ -40,6 +41,8 @@ final class AppModel: ObservableObject {
     @Published var deleting: Library.Playlist?
     /// Lo que se va a borrar, a la espera de que el usuario diga que sí.
     @Published var trashing: [Track] = []
+    /// Al borrar repetidas, la que se queda: ocupa su sitio en las listas.
+    @Published var keeping: Track?
     /// Cambia cada vez que se pulsa ⌘F.
     @Published var findPressed = 0
 
@@ -54,6 +57,7 @@ final class AppModel: ObservableObject {
     let loudness: LoudnessStore
     let equalizer: EqualizerStore
     let listening: Listening
+    let repeats: Repeats
     private var keys: Any?
     private var gestures: Any?
     private var slide = CGSize.zero, slid = false
@@ -72,6 +76,7 @@ final class AppModel: ObservableObject {
         downloader = Downloader(library: library, tool: tool)
         loudness = LoudnessStore(library: library)
         listening = Listening(library: library)
+        repeats = Repeats(library: library)
         player.heard = { [listening] in listening.add($0) }
         equalizer = EqualizerStore(defaults: fixed == nil ? .standard : nil)
         equalizer.spectrum = { [loudness] in loudness.level($0)?.spectrum }
@@ -305,9 +310,30 @@ final class AppModel: ObservableObject {
         go(Place(screen: track.kind == .music ? .music : .videos, group: name))
     }
 
-    func trash(_ track: Track) {
-        do { try library.moveToTrash(track); player.forget(track.id) }
-        catch { alert = "No he podido moverlo a la papelera: \(error.localizedDescription)" }
+    func trash(_ track: Track, keeping keep: Track? = nil) {
+        do {
+            try library.moveToTrash(track); player.forget(track.id)
+            if let keep { library.replaceInPlaylists(track.id, with: keep.id) }
+        } catch { alert = "No he podido moverlo a la papelera: \(error.localizedDescription)" }
+    }
+
+    /// De un grupo de repetidas, se queda con una y pregunta antes de mandar las demás a la Papelera.
+    func keep(_ track: Track, of group: Duplicates.Group) {
+        keeping = track
+        trashing = group.tracks.filter { $0.id != track.id }
+    }
+
+    /// Guarda un listado de toda la biblioteca para Excel o Numbers.
+    func exportListing() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "AlvidiPlay - listado.csv"
+        panel.message = "Todas tus canciones y vídeos, para abrir en Excel o en Numbers."
+        panel.prompt = "Guardar"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let all = library.tracks.sorted { ($0.artist.lowercased(), $0.title.lowercased()) < ($1.artist.lowercased(), $1.title.lowercased()) }
+        do { try Data(Listing.csv(all, playlists: library.playlists).utf8).write(to: url, options: .atomic) }
+        catch { alert = "No he podido guardar el listado: \(error.localizedDescription)" }
     }
 }
 
@@ -352,6 +378,9 @@ struct AlvidiPlayApp: App {
                 Button("Lista nueva…") { model.sheet = .newPlaylist([]) }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Descargar de YouTube…") { model.nowPlayingOpen = false; model.screen = .download }.keyboardShortcut("n")
                 Button("Cambiar la carpeta…") { model.chooseFolder() }
+                Divider()
+                Button("Exportar listado…") { model.exportListing() }
+                Button("Buscar repetidas") { model.nowPlayingOpen = false; model.search = ""; model.screen = .repeats }
             }
         }
     }

@@ -265,6 +265,16 @@ final class Library: ObservableObject {
 
     func removePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; save() }
 
+    /// De dos repetidas, la que se queda ocupa el sitio de la otra en sus listas (sin salir dos veces).
+    func replaceInPlaylists(_ old: String, with new: String) {
+        guard old != new, playlists.contains(where: { $0.items.contains(old) }) else { return }
+        for i in playlists.indices where playlists[i].items.contains(old) {
+            var seen = Set<String>()
+            playlists[i].items = playlists[i].items.map { $0 == old ? new : $0 }.filter { $0 != new || seen.insert($0).inserted }
+        }
+        save()
+    }
+
     /// Aquí van las listas y el historial: una carpeta oculta junto a la música, para que viajen con ella.
     func dataFile(_ name: String, in folder: URL? = nil) -> URL? {
         (folder ?? root)?.appendingPathComponent(".alvidiplay", isDirectory: true).appendingPathComponent(name)

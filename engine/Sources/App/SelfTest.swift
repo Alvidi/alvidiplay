@@ -43,6 +43,9 @@ enum SelfTest {
             try await playback(box)
             equalizer()
             guesses()
+            repeated()
+            listing()
+            await repeatedSaved(box, samples)
             await habits(box, samples)
             try appleMusic()
             try await loudness(box)
@@ -385,6 +388,61 @@ enum SelfTest {
         say(.init(title: "Test Drive (How to Train Your Dragon Theme)", channel: "Pianista"), "Test Drive", "Pianista", "How to Train Your Dragon", "un grupo nuevo", among: [])
         say(.init(title: "Hit 'Em High", channel: "DJ", tags: ["a", "b", "c", "d", "dragon ball gt busta"]), "Hit 'Em High", "DJ", "", "nada por una etiqueta suelta")
         say(.init(title: "", channel: ""), "", "", "", "nada sin datos")
+    }
+
+    private static func song(_ title: String, _ artist: String = "", seconds: Double = 200, youtube: String? = nil, kind: Track.Kind = .music, file: String? = nil) -> Track {
+        let name = (kind == .music ? "Música/" : "Vídeo/") + (file ?? title) + (kind == .music ? ".m4a" : ".mp4")
+        return Track(id: name, url: URL(fileURLWithPath: "/nada/" + name), kind: kind, title: title, artist: artist, youtube: youtube, duration: seconds, added: .distantPast)
+    }
+
+    /// Canciones que parecen la misma.
+    private static func repeated() {
+        func ids(_ g: [Duplicates.Group]) -> [[String]] { g.map { $0.tracks.map(\.title).sorted() } }
+        let a = song("ARCANE- Goodbye", seconds: 251, file: "a"), b = song("ARCANE- Goodbye", seconds: 252.5, file: "b")
+        check(ids(Duplicates.find([a, b])) == [["ARCANE- Goodbye", "ARCANE- Goodbye"]], "dos «ARCANE- Goodbye» son repetidas")
+        let c = song("Goodbye (Official Video)", "Arcane - Topic", seconds: 250)
+        check(Duplicates.find([a, c]).count == 1, "da igual dónde vaya el artista, mayúsculas, signos y «(Official Video)»")
+        check(Duplicates.find([song("Canción", "Él", seconds: 100), song("cancion", "", seconds: 102)]).count == 1, "sin artista, con el mismo nombre")
+        check(Duplicates.find([song("Goodbye", "Arcane", seconds: 200), song("Goodbye", "Adele", seconds: 200)]).isEmpty, "mismo nombre de otro artista no")
+        check(Duplicates.find([song("Goodbye", "Arcane", seconds: 200), song("Goodbye", "Arcane", seconds: 210, file: "x")]).isEmpty, "con otra duración no")
+        check(Duplicates.find([song("Uno", seconds: 100, youtube: "dQw4w9WgXcQ"), song("Otro", seconds: 300, youtube: "dQw4w9WgXcQ")]).first?.reason == "Del mismo vídeo de YouTube", "mismo vídeo de YouTube")
+        check(Duplicates.find([song("Uno", youtube: "dQw4w9WgXcQ"), song("Uno", youtube: "dQw4w9WgXcQ", kind: .video)]).isEmpty, "una canción y su vídeo no")
+        check(Duplicates.find([song("Hola"), song("Hola (2)", file: "h2"), song("hola!", file: "h3")]).first?.tracks.count == 3, "tres juntas en un grupo")
+        check(Duplicates.find([a, b], apart: [Duplicates.pair(b.id, a.id)]).isEmpty, "«No son repetidas» se respeta")
+    }
+
+    /// El listado para Excel o Numbers.
+    private static func listing() {
+        var t = song("Hola, \"mundo\"", "Yo; tú", seconds: 125, youtube: "dQw4w9WgXcQ", file: "hola")
+        t.added = Date(timeIntervalSince1970: 0)
+        let v = song("Vídeo", kind: .video)
+        let csv = Listing.csv([t, v], playlists: [.init(name: "Fiesta", items: [t.id, t.id]), .init(name: "Otra", items: [t.id])], timeZone: TimeZone(identifier: "UTC")!)
+        let lines = csv.dropFirst().components(separatedBy: "\r\n")
+        check(csv.hasPrefix("\u{FEFF}"), "el listado empieza con la marca UTF-8")
+        check(lines.first == "Canción;Artista;Tipo;Duración;Listas;Código de YouTube;Enlace de YouTube;Archivo;Añadida", "columnas del listado")
+        check(lines.count > 1 && lines[1] == "\"Hola, \"\"mundo\"\"\";\"Yo; tú\";música;2:05;\"Fiesta, Otra\";dQw4w9WgXcQ;https://www.youtube.com/watch?v=dQw4w9WgXcQ;/nada/Música/hola.m4a;1970-01-01 00:00", "fila con comas, comillas y listas: \(lines.count > 1 ? lines[1] : "")")
+        check(lines.count > 2 && lines[2].hasPrefix("Vídeo;;vídeo;3:20;;;;"), "un vídeo sin YouTube ni listas")
+        check(Listing.field("a\nb") == "\"a\nb\"" && Listing.field("normal") == "normal", "saltos de línea entre comillas")
+    }
+
+    /// «No son repetidas» se guarda con la biblioteca, y al quedarse con una, ocupa el sitio de la otra en las listas.
+    private static func repeatedSaved(_ box: URL, _ samples: URL) async {
+        let root = box.appendingPathComponent("repetidas"), library = Library(fixedRoot: root)
+        for n in ["Goodbye", "Goodbye (2)", "Otra"] { try? FileManager.default.copyItem(at: samples.appendingPathComponent("a.m4a"), to: root.appendingPathComponent("Música/\(n).m4a")) }
+        library.rescan()
+        guard await wait(until: { library.tracks.count == 3 }) else { return check(false, "faltan canciones para las repetidas") }
+        let repeats = Repeats(library: library)
+        repeats.refresh()
+        let found = repeats.groups.map { $0.tracks.map(\.id).sorted() }
+        check(found == [["Música/Goodbye (2).m4a", "Música/Goodbye.m4a"]], "encuentra las repetidas de la carpeta \(found)")
+        let list = library.addPlaylist("Lista", items: ["Música/Goodbye (2).m4a", "Música/Otra.m4a", "Música/Goodbye.m4a"])
+        library.replaceInPlaylists("Música/Goodbye (2).m4a", with: "Música/Goodbye.m4a")
+        check(library.playlists.first { $0.id == list }?.items == ["Música/Goodbye.m4a", "Música/Otra.m4a"], "la que se queda ocupa su sitio en las listas")
+        if let g = repeats.groups.first { repeats.notRepeated(g) }
+        check(repeats.groups.isEmpty, "«No son repetidas» las quita")
+        let again = Repeats(library: library)
+        again.refresh()
+        check(again.groups.isEmpty && !again.apart.isEmpty, "y se recuerda")
     }
 
     /// Escuchas, ideas y orden de lo descargado.
