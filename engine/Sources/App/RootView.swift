@@ -65,6 +65,7 @@ struct RootView: View {
                     case .music: LibraryScreen(kind: .music).id(Track.Kind.music)
                     case .videos: LibraryScreen(kind: .video).id(Track.Kind.video)
                     case .playlist(let id): PlaylistScreen(id: id).id(id)
+                    case .smart(let list): SmartScreen(list: list).id(list)
                     case .browse: BrowserScreen(browser: model.browser)
                     case .download: DownloadScreen().padding(.horizontal, 14)
                     case .options: OptionsScreen().padding(.horizontal, 14)
@@ -155,7 +156,10 @@ struct Sidebar: View {
             }
             .padding(.top, 8)
             ScrollView {
-                PlaylistStack()
+                VStack(spacing: 4) {
+                    SmartRows()
+                    PlaylistStack()
+                }
             }
             .frame(maxHeight: .infinity)
             SidebarRow(screen: .options, title: "Opciones", symbol: "gearshape")
@@ -205,6 +209,18 @@ private struct SidebarRow: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Las listas automáticas, encima de las propias. El número dice cuántas tiene cada una.
+private struct SmartRows: View {
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var listening: Listening
+    var body: some View {
+        ForEach(Taste.Smart.allCases) { list in
+            SidebarRow(screen: .smart(list), title: list.rawValue, symbol: list.symbol,
+                       count: Taste.smart(list, library.tracks, listening.plays).count)
+        }
     }
 }
 

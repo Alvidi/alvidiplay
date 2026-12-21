@@ -181,6 +181,46 @@ enum Taste {
         return out
     }
 
+    // MARK: Listas automáticas
+
+    /// Listas que se hacen solas con lo que hay y lo que se escucha. Solo música.
+    enum Smart: String, CaseIterable, Identifiable, Hashable, Sendable {
+        case recent = "Añadidas hace poco", most = "Las más escuchadas", forgotten = "Hace tiempo que no suenan"
+        var id: Self { self }
+        var symbol: String { switch self { case .recent: "sparkles"; case .most: "flame"; case .forgotten: "hourglass" } }
+        var empty: String {
+            switch self {
+            case .recent: "Cuando traigas canciones nuevas, saldrán aquí."
+            case .most: "Cuando escuches canciones enteras, las que más pongas saldrán aquí."
+            case .forgotten: "Las canciones que lleven dos meses sin sonar saldrán aquí."
+            }
+        }
+    }
+
+    /// Lo que entra en cada lista automática.
+    /// - Añadidas hace poco: lo del último mes, lo más nuevo arriba; si es poco, las 25 últimas.
+    /// - Las más escuchadas: las que han sonado, de más a menos (hasta 50).
+    /// - Hace tiempo que no suenan: dos meses sin sonar; primero las que más gustaban, luego las que nunca se han puesto (hasta 50).
+    static func smart(_ list: Smart, _ tracks: [Track], _ plays: [String: Listening.Plays], now: Date = Date()) -> [Track] {
+        let music = tracks.filter { $0.kind == .music }, day = 86_400.0
+        switch list {
+        case .recent:
+            let newest = music.sorted { ($0.added, $1.id) > ($1.added, $0.id) }
+            let month = newest.filter { now.timeIntervalSince($0.added) < 30 * day }
+            return Array(month.count >= 25 ? month.prefix(100) : newest.prefix(25))
+        case .most:
+            return Array(music.filter { plays[$0.id]?.count ?? 0 > 0 }
+                .sorted { (plays[$0.id]!.count, plays[$0.id]!.last, $1.id) > (plays[$1.id]!.count, plays[$1.id]!.last, $0.id) }.prefix(50))
+        case .forgotten:
+            let old = 60 * day
+            let missed = music.filter { plays[$0.id].map { now.timeIntervalSince($0.last) > old } ?? false }
+                .sorted { (plays[$0.id]!.count, plays[$1.id]!.last, $1.id) > (plays[$1.id]!.count, plays[$0.id]!.last, $0.id) }
+            let never = music.filter { plays[$0.id] == nil && now.timeIntervalSince($0.added) > old }
+                .sorted { ($1.added, $0.id) > ($0.added, $1.id) }
+            return Array((missed + never).prefix(50))
+        }
+    }
+
     private static func search(_ words: String) -> URL? {
         var c = URLComponents(string: "https://music.youtube.com/search")
         c?.queryItems = [.init(name: "q", value: words)]
