@@ -12,7 +12,7 @@ struct DownloadScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ScreenHeader(title: "Descargar de YouTube") {
-                Button { model.screen = .appleMusic } label: { Label("Traer de Apple Music…", systemImage: "music.note.house") }
+                AppleMusicButton()
             }
 
             VStack(alignment: .leading, spacing: 12) {

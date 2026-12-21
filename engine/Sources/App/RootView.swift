@@ -157,6 +157,7 @@ struct Sidebar: View {
             heading("YouTube").padding(.top, 14)
             SidebarRow(screen: .browse, title: "YouTube Music", symbol: "play.circle")
             SidebarRow(screen: .download, title: "Descargar", symbol: "arrow.down.circle", count: downloader.jobs.filter(\.active).count)
+            AppleMusicProgress().padding(.top, 2)
             HStack {
                 heading("Listas")
                 Spacer()

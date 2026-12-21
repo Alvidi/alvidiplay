@@ -463,6 +463,13 @@ enum DragTest {
                          .init(song: songs[3], have: true)]
             work.fileName = "Biblioteca.xml"
             model.screen = .appleMusic; await shoot("22-apple-music")
+            window.setContentSize(NSSize(width: 2300, height: 960)); await pause(0.8); await shoot("22b-apple-music-panoramica")
+            model.screen = .home; await pause(0.5); await shoot("22c-inicio-panoramico")
+            work.searching = true; work.rows[0].verdict = nil
+            model.screen = .music; await shoot("22d-apple-music-buscando")
+            model.screen = .download; await shoot("22e-descargar-en-proceso")
+            work.searching = false
+            window.setContentSize(NSSize(width: 1120, height: 740)); await pause(0.5)
             work.checking = .init(row: work.rows[0].id, video: "aaaaaaaaaaa", name: "Cha-La Head-Cha-La — Hironobu Kageyama")
             let bar = NSHostingView(rootView: AppleMusicCheckBar().environmentObject(model).environmentObject(model.downloader).frame(width: 800))
             bar.appearance = NSAppearance(named: .darkAqua); bar.wantsLayer = true; bar.layer?.backgroundColor = NSColor.darkGray.cgColor

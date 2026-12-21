@@ -23,7 +23,7 @@ final class AppleMusicImport: ObservableObject {
     /// -1: toda la biblioteca; si no, el número de la lista.
     @Published var source = -1
     @Published var rows: [Row] = []
-    @Published private(set) var searching = false
+    @Published var searching = false
     @Published var problem: String?
     private var stop = false
 
@@ -128,21 +128,12 @@ struct AppleMusicSheet: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     if work.searching { ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))) { Text("Buscando \(work.done) de \(work.rows.count)…").font(.callout) } }
+                    if !summary.isEmpty { Text(summary).font(.callout).foregroundStyle(.secondary) }
                     ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0, listen: listen, download: download) } }.padding(8) }
                         .frame(maxHeight: .infinity).glass(18)
-                    Text(summary).font(.callout).foregroundStyle(.secondary)
                 }
             } else { start; Spacer() }
             if let p = work.problem { Text(p).foregroundStyle(.orange) }
-            HStack {
-                Spacer()
-                if !work.chosen.isEmpty {
-                    Button("Bajar \(work.chosen.count) en audio") {
-                        downloader.add(work.chosen.map(YouTubeLink.page).joined(separator: "\n"), mode: .audio)
-                        work.cancel(); work.rows = []; model.screen = .download
-                    }.keyboardShortcut(.defaultAction).disabled(work.searching)
-                }
-            }
         }
         .padding(.bottom, 14)
         .onDrop(of: [.fileURL], isTargeted: nil) { items in
@@ -165,7 +156,7 @@ struct AppleMusicSheet: View {
         let doubtful = work.rows.filter { if case .doubtful = $0.verdict { return true } else { return false } }.count
         let missing = work.rows.filter { $0.verdict == .missing }.count
         let similar = work.rows.filter { !$0.have && $0.similar != nil }.count
-        return ["\(work.chosen.count) marcadas", have > 0 ? "\(have) ya las tienes" : nil, similar > 0 ? "\(similar) se parecen a otras tuyas" : nil, doubtful > 0 ? "\(doubtful) dudosas: elige tú" : nil, missing > 0 ? "\(missing) sin encontrar" : nil]
+        return [work.rows.filter(\.sent).count > 0 ? "\(work.rows.filter(\.sent).count) mandadas a descargas" : nil, have > 0 ? "\(have) ya las tienes" : nil, similar > 0 ? "\(similar) se parecen a otras tuyas" : nil, doubtful > 0 ? "\(doubtful) dudosas: elige tú" : nil, missing > 0 ? "\(missing) sin encontrar" : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -189,7 +180,6 @@ struct AppleMusicSheet: View {
         let download: (Binding<AppleMusicImport.Row>, String) -> Void
         var body: some View {
             HStack(spacing: 10) {
-                Toggle("", isOn: Binding(get: { row.pick != nil }, set: { on in row.pick = on ? first : nil })).labelsHidden().disabled(first == nil || row.have || row.sent)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         if let similar = row.similar, !row.have {
@@ -223,13 +213,13 @@ struct AppleMusicSheet: View {
                 switch row.verdict {
                 case nil: ProgressView().controlSize(.small)
                 case .missing: Text("No encontrada").font(.callout).foregroundStyle(.secondary)
-                case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 200, alignment: .trailing)
+                case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 460, alignment: .trailing)
                         .help("Canción oficial en YouTube Music: mismo artista, mismo nombre y misma duración")
                 case .doubtful(let all):
                     Picker("Cuál", selection: $row.pick) {
                         Text("Ninguna").tag(String?.none)
                         ForEach(all, id: \.id) { Text(Self.text($0)).tag(String?.some($0.id)) }
-                    }.labelsHidden().frame(maxWidth: 200).disabled(row.sent)
+                    }.labelsHidden().frame(maxWidth: 460).disabled(row.sent)
                 }
             }
         }
@@ -263,5 +253,52 @@ struct AppleMusicCheckBar: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(.primary.opacity(0.06))
         }
+    }
+}
+
+/// En la barra de la izquierda mientras se busca: se puede seguir usando el programa.
+struct AppleMusicProgress: View {
+    @ObservedObject private var work = AppleMusicImport.shared
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        if work.searching, model.screen != .appleMusic {
+            Button { model.search = ""; model.screen = .appleMusic } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "music.note.house").foregroundStyle(.secondary)
+                        Text("Apple Music").lineLimit(1)
+                        Spacer()
+                        Text("\(work.done) de \(work.rows.count)").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+                    ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))).controlSize(.small)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Buscando en YouTube Music. Púlsalo para ver la lista")
+        }
+    }
+}
+
+/// En Descargar: si ya hay algo de Apple Music en marcha, lo dice y lleva a esa lista en vez de empezar otra.
+struct AppleMusicButton: View {
+    @ObservedObject private var work = AppleMusicImport.shared
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        Button { model.screen = .appleMusic } label: {
+            if work.searching {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Apple Music en proceso · \(work.done) de \(work.rows.count)").monospacedDigit()
+                }
+            } else if !work.rows.isEmpty {
+                Label("Seguir con Apple Music (\(work.rows.count))", systemImage: "music.note.house")
+            } else {
+                Label("Traer de Apple Music…", systemImage: "music.note.house")
+            }
+        }
+        .help(work.rows.isEmpty ? "Busca en YouTube Music lo que tienes en la app Música" : "Vuelve a la lista que estás trayendo")
     }
 }
