@@ -73,6 +73,7 @@ struct RootView: View {
                     case .appleMusic: AppleMusicSheet().padding(.horizontal, 14)
                     case .options: OptionsScreen().padding(.horizontal, 14)
                     case .repeats: RepeatsScreen(repeats: model.repeats)
+                    case .stats(let page): StatsScreen(page: page).id(page)
                     }
                     }
                 }
@@ -204,7 +205,13 @@ private struct SidebarRow: View {
     @State private var hover = false
 
     var body: some View {
-        let on = (model.screen == screen || (screen == .download && model.screen == .appleMusic)) && model.search.isEmpty
+        // Las estadísticas son parte del Inicio; Apple Music, de Descargar.
+        let here: Bool = {
+            if case .stats = model.screen { return screen == .home }
+            if model.screen == .appleMusic { return screen == .download }
+            return model.screen == screen
+        }()
+        let on = here && model.search.isEmpty
         Button { model.search = ""; model.screen = screen } label: {
             HStack(spacing: 10) {
                 if let cover { Artwork(track: cover, pixels: 120, radius: 5).frame(width: 20, height: 20).padding(.vertical, -2) }

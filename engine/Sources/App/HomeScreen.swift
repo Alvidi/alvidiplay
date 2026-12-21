@@ -8,7 +8,6 @@ struct HomeScreen: View {
     @State private var turn = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
     @AppStorage("inicio.periodo") private var period: Taste.Period = .month
     @AppStorage("inicio.año") private var year = Taste.calendar.component(.year, from: Date())
-    @State private var allStats = false
 
     var body: some View {
         let new = library.tracks.sorted { $0.added > $1.added }
@@ -34,17 +33,12 @@ struct HomeScreen: View {
                                 HStack {
                                     Text("Tu top").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                                     Spacer()
-                                    if period == .year {
-                                        Picker("Año", selection: $year) { ForEach(Taste.years(listening.plays), id: \.self) { Text(String($0)).tag($0) } }
-                                            .labelsHidden().fixedSize()
-                                    }
-                                    Picker("Periodo", selection: $period) { ForEach(Taste.Period.allCases) { Text($0.rawValue).tag($0) } }
-                                        .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+                                    if period == .year { Chips(items: Taste.years(listening.plays), selection: $year) { String($0) } }
+                                    Chips(items: Taste.Period.allCases, selection: $period) { $0.rawValue }
                                 }
                                 TopList(rows: top, summary: summary, period: period, year: year)
-                                StatsPanel(period: period, year: year, first: top.first?.track)
-                                Button { allStats = true } label: { Label("Ver todas tus estadísticas", systemImage: "chart.bar.xaxis") }
-                                    .controlSize(.large)
+                                // Las demás cifras van en su propia pantalla: el Inicio queda ordenado.
+                                StatsEntry()
                             }
                         }
                         section("Recién añadido") { TileRow(tracks: new) }
@@ -52,7 +46,6 @@ struct HomeScreen: View {
                     }
                     .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 16)
                 }
-                .sheet(isPresented: $allStats) { AllStatsSheet().environmentObject(model).environmentObject(library).environmentObject(listening) }
             }
         }
     }

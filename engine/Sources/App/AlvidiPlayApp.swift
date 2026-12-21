@@ -7,7 +7,7 @@ import WebKit
 /// Todo lo que comparte la app.
 @MainActor
 final class AppModel: ObservableObject {
-    enum Screen: Hashable { case home, music, videos, playlist(UUID), smart(Taste.Smart), browse, download, appleMusic, options, repeats }
+    enum Screen: Hashable { case home, music, videos, playlist(UUID), smart(Taste.Smart), browse, download, appleMusic, options, repeats, stats(StatsPage) }
     enum Sheet: Identifiable {
         case edit(Track, TagEditor.Tags? = nil), newPlaylist([String]), rename(String, (String) -> Void)
         var id: String {
