@@ -1,4 +1,5 @@
 import Combine
+import MediaPlayer
 import SwiftUI
 
 /// El modo DJ de una lista: la analiza, la ordena y la mezcla sola (ver ../DJKit).
@@ -15,6 +16,9 @@ final class DJMode: ObservableObject {
     private var relay: AnyCancellable?
     private var feeding: AnyCancellable?
     private var changes: AnyCancellable?
+    private weak var player: Player?
+    private var sleeping: NSObjectProtocol?
+    private var volumeLink: AnyCancellable?
     /// Tras una mezcla, unos segundos: «Ahora: …».
     @Published private(set) var flash: TrackAnalysis?
     private var flashTask: Task<Void, Never>?
@@ -84,14 +88,29 @@ final class DJMode: ObservableObject {
         byURL = Dictionary(music.map { ($0.url.standardizedFileURL, $0) }, uniquingKeysWith: { a, _ in a })
         listName = name
         relay = session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-        // Si el usuario da al play normal, el DJ se calla.
+        // Si el usuario pone una canción normal, el DJ se calla.
         watching = player.$playing.dropFirst().filter { $0 }.sink { [weak self] _ in self?.stop() }
+        // El espacio, las teclas de música, Control Center y los botones del reproductor mandan en el DJ.
+        self.player = player
+        player.takeover = { [weak self] command in
+            MainActor.assumeIsolated { self?.handle(command) ?? false }
+        }
+        // El volumen de la barra también manda en el DJ.
+        volumeLink = player.$volume.removeDuplicates().sink { [weak session] v in session?.engine.setVolume(v) }
+        // Las teclas de música son del DJ aunque antes las tuviera YouTube Music.
+        player.reclaimMediaKeys()
+        // Si el Mac se duerme, el DJ se queda en pausa justo donde iba.
+        sleeping = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let e = self?.session?.engine, e.isPlaying { e.pause() } }
+        }
         feeding = session.engine.$nowPlaying.map { $0?.fileURL }.removeDuplicates()
             .combineLatest(session.engine.$isPlaying.removeDuplicates())
             .sink { [weak self] url, playing in
                 guard let wave = self?.wave else { return }
                 if wave.url != url { wave.url = url }
                 if wave.playing != playing { wave.playing = playing }
+                // @Published avisa antes de cambiar el valor: se publica en cuanto ya está puesto.
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.publishNowPlaying() } }
             }
         changes = session.engine.trackChanged.filter { $0.reason == .mixed || $0.reason == .skipped }
             .receive(on: RunLoop.main)
@@ -151,7 +170,31 @@ final class DJMode: ObservableObject {
         return beats - beats.rounded(.down)
     }
 
+    /// Una orden del reproductor mientras está el DJ. Nunca deja que el reproductor normal le corte.
+    private func handle(_ command: Player.Command) -> Bool {
+        guard let session, session.phase != .finished else { return false }   // acabada: vuelve el reproductor normal
+        let engine = session.engine
+        switch command {
+        case .toggle: togglePause()
+        case .play: if !engine.isPlaying { player?.reclaimMediaKeys(); engine.play() }
+        case .pause: if engine.isPlaying { engine.pause() }
+        case .next: engine.skipToNext()
+        case .previous: if engine.currentIndex > 0 { engine.skip(to: engine.currentIndex - 1) }
+        case .seek: break   // el DJ lleva el tiempo: saltar dentro de una canción rompería la mezcla
+        }
+        publishNowPlaying()
+        return true
+    }
+
     func stop() {
+        player?.takeover = nil
+        player = nil
+        volumeLink = nil
+        if let sleeping { NSWorkspace.shared.notificationCenter.removeObserver(sleeping); self.sleeping = nil }
+        if session != nil {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
+        }
         session?.stop()
         session = nil
         watching = nil
@@ -165,6 +208,22 @@ final class DJMode: ObservableObject {
     }
 
     func skip() { session?.engine.skipToNext() }
+
+    /// Lo que sale en Control Center y en las teclas de música: la canción del DJ.
+    private func publishNowPlaying(playing: Bool? = nil) {
+        guard let engine = session?.engine, let now = engine.nowPlaying else { return }
+        let playing = playing ?? engine.isPlaying
+        let center = MPNowPlayingInfoCenter.default()
+        let info: [String: Any] = [
+            MPMediaItemPropertyTitle: title(now),
+            MPMediaItemPropertyArtist: "Modo DJ · " + (byURL[now.fileURL.standardizedFileURL]?.artist ?? listName),
+            MPMediaItemPropertyPlaybackDuration: now.duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: engine.currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+        ]
+        center.nowPlayingInfo = info
+        center.playbackState = playing ? .playing : .paused
+    }
 
     private func show(_ track: TrackAnalysis) {
         flashTask?.cancel()
@@ -181,7 +240,8 @@ final class DJMode: ObservableObject {
     var playing: Bool { session?.engine.isPlaying ?? false }
     func togglePause() {
         guard let engine = session?.engine else { return }
-        if engine.isPlaying { engine.pause() } else { engine.play() }
+        if engine.isPlaying { engine.pause() } else { player?.reclaimMediaKeys(); engine.play() }
+        publishNowPlaying()
     }
 
     var mix: DJMixStatus { session?.engine.mix ?? DJMixStatus() }

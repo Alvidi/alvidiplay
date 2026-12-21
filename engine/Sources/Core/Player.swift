@@ -117,19 +117,31 @@ final class Player: ObservableObject {
         load(autoplay: true)
     }
 
+    /// Las órdenes que puede tomar otro (el modo DJ) mientras suena él.
+    enum Command { case play, pause, toggle, next, previous, seek }
+    /// Si devuelve true, la orden ya la ha atendido otro y este reproductor no hace nada.
+    /// Así el espacio, las teclas de música y Control Center pausan el DJ en vez de cortarlo.
+    var takeover: ((Command) -> Bool)?
+
     func toggle() {
+        if takeover?(.toggle) == true { return }
         guard current != nil else { return }
         playing ? pause() : resume()
     }
 
-    func pause() { endFade(); av.pause(); playing = false; publishInfo() }
+    func pause() {
+        if takeover?(.pause) == true { return }
+        endFade(); av.pause(); playing = false; publishInfo()
+    }
     func resume() {
+        if takeover?(.play) == true { return }
         guard current != nil else { return }
         if clock.duration > 0, clock.time >= clock.duration - 0.2 { seek(to: 0) }
         av.play(); playing = true; publishInfo()
     }
 
     func next() {
+        if takeover?(.next) == true { return }
         guard !queue.isEmpty else { return }
         if index + 1 < queue.count { index += 1; load(autoplay: true) }
         else if repeatMode != .off { index = 0; load(autoplay: true) }
@@ -137,11 +149,13 @@ final class Player: ObservableObject {
     }
 
     func previous() {
+        if takeover?(.previous) == true { return }
         guard !queue.isEmpty else { return }
         if clock.time > 3 || index == 0 { seek(to: 0) } else { index -= 1; load(autoplay: true) }
     }
 
     func seek(to seconds: Double) {
+        if takeover?(.seek) == true { return }
         endFade()
         clock.time = seconds
         av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -377,6 +391,12 @@ final class Player: ObservableObject {
         yielded = true
         remoteCommands(on: false)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+    /// Recupera las teclas de música y «Ahora suena» (el modo DJ, al empezar o seguir).
+    func reclaimMediaKeys() {
+        guard yielded else { return }
+        yielded = false
+        remoteCommands(on: true)
     }
     private func remoteCommands(on: Bool) {
         let c = MPRemoteCommandCenter.shared()

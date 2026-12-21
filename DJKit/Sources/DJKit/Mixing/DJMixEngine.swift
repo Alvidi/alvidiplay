@@ -156,6 +156,9 @@ public final class DJMixEngine: ObservableObject {
             return
         case .paused:
             guard ensureEngineRunning() else { return }
+            // Los dos platos siguen a la vez, en el mismo ciclo, justo donde se quedaron.
+            for id in pausedDecks { decks[id].player.play() }
+            pausedDecks = []
             state = .playing
             isPlaying = true
             automator.start()
@@ -178,8 +181,11 @@ public final class DJMixEngine: ObservableObject {
             pending = plan.source
             isTransitioning = false
         }
-        engine.pause()
+        // Se pausan los platos, no el motor: así su reloj se para de verdad y, al seguir,
+        // la posición y la mezcla siguen donde iban (con el motor en pausa, el reloj seguía corriendo).
         automator.stop()
+        pausedDecks = decks.indices.filter { decks[$0].player.isPlaying }
+        for id in pausedDecks { decks[id].player.pause() }
         state = .paused
         isPlaying = false
     }
@@ -496,6 +502,8 @@ public final class DJMixEngine: ObservableObject {
             inc.mixer.outputVolume = 1
             inc.setLowGain(0)
             inc.clearEffects()
+            // Sin la rampa de después de la mezcla, se quedaría a otro tempo el resto de la canción.
+            inc.timePitch.rate = 1
         }
         if !plan.swapped { setCurrent(plan.inIndex, reason: .skipped) }
         prepareNext()
@@ -614,7 +622,10 @@ public final class DJMixEngine: ObservableObject {
         onSetFinished?()
     }
 
+    private var pausedDecks: [Int] = []
+
     private func stopInternal() {
+        pausedDecks = []
         automator.stop()
         automator.clearPlan()
         activePlan = nil
