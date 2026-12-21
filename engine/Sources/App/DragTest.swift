@@ -89,7 +89,7 @@ enum DragTest {
         window.setContentSize(NSSize(width: 1120, height: 740))
         // El ecualizador, abierto desde su botón como lo hace el usuario: la app arranca sin nada puesto y luego suena una canción.
         func equalizer(_ when: String) async {
-            let at = NSPoint(x: 945, y: 46), old = Set(NSApp.windows.map(\.windowNumber))
+            let at = NSPoint(x: 1017, y: 46), old = Set(NSApp.windows.map(\.windowNumber))
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
                 if type == .leftMouseUp { NSApp.postEvent(e, atStart: false) } else { NSApp.sendEvent(e) }
@@ -116,6 +116,10 @@ enum DragTest {
         for p in model.library.playlists { model.library.removePlaylist(p.id) }
         let list = model.library.addPlaylist("Prueba")
         await pause(1)
+        // Con la lista ya puesta se mide dónde cae (una biblioteca nueva empieza sin listas).
+        let lists = all(host).filter { !$0.registeredDraggedTypes.isEmpty }.map { $0.convert($0.bounds, to: nil) }.filter { $0.minX < 260 && $0.height < 60 }
+        if let top = lists.map(\.midY).max() { firstList = 740 - top }
+        print("primera lista a", Int(firstList))
 
         /// Pulsa en una fila, mueve el ratón y devuelve lo que se habría arrastrado. `x` es el sitio por el que se coge.
         func items(_ rows: [Int], x: CGFloat = 600, move: CGFloat = 4) async -> NSPasteboard? {

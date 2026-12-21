@@ -21,7 +21,7 @@ struct PlayerBar: View {
             }
             .buttonStyle(.plain)
             // Ocupa lo que pida el título, hasta la mitad del hueco; solo se corta si la ventana es estrecha.
-            .frame(minWidth: 160, alignment: .leading)
+            .frame(minWidth: 110, alignment: .leading)
             .help("Abrir lo que suena")
             .disabled(player.current == nil)
             .layoutPriority(1)
@@ -41,7 +41,7 @@ struct PlayerBar: View {
             DJButton().layoutPriority(1)
             EqualizerButton().layoutPriority(1)
             // Si la ventana es estrecha, el volumen se encoge antes que nada; si es muy ancha, crece un poco.
-            VolumeSlider().frame(minWidth: 80, idealWidth: 120, maxWidth: 160).layoutPriority(1)
+            VolumeSlider().frame(minWidth: 50, idealWidth: 120, maxWidth: 160)
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
         // Sin caja: la onda llega de lado a lado.
