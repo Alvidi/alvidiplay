@@ -573,6 +573,38 @@ struct PlaylistScreen: View {
     }
 }
 
+/// Una lista automática: no se edita a mano, se rehace sola con lo que se escucha.
+struct SmartScreen: View {
+    let list: Taste.Smart
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var listening: Listening
+    @EnvironmentObject private var player: Player
+    @State private var filter = ""
+    /// nil: el orden de la propia lista.
+    @State private var order: SortOrder?
+
+    var body: some View {
+        let all = Taste.smart(list, library.tracks, listening.plays)
+        let found = matching(filter, all)
+        let shown = order?.sorted(found) ?? found
+        VStack(alignment: .leading, spacing: 10) {
+            ScreenHeader(title: list.rawValue, subtitle: countText(shown), cover: all) {
+                FilterField(prompt: "Buscar en la lista", text: $filter)
+                Button {
+                    DJMode.shared.start(list.rawValue, tracks: all, player: player)
+                } label: { Label("Modo DJ", systemImage: "opticaldisc.fill") }
+                    .disabled(all.isEmpty)
+                    .help("Ordena la lista por ritmo y tono y la mezcla sola, sin cortes")
+            }
+            if all.isEmpty {
+                EmptyState(symbol: list.symbol, title: "Aún no hay nada", text: list.empty)
+            } else if shown.isEmpty { NothingFound(text: filter) } else {
+                TrackList(tracks: shown, order: order) { order = SortOrder.cycle(order, $0) }
+            }
+        }
+    }
+}
+
 /// Lo mismo en el menú de la lista y con el botón derecho en la barra lateral.
 struct PlaylistMenu: View {
     let playlist: Library.Playlist

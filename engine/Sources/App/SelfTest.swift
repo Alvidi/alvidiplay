@@ -414,6 +414,22 @@ enum SelfTest {
             check(week.map(\.track.id) == [two.id, one.id] && week.map(\.plays) == [2, 1] && week.allSatisfy { $0.move == .new }, "tu top de la semana")
             check(ever.map(\.track.id) == [one.id, two.id] && ever.map(\.move) == [.same, .new], "tu top de siempre, con lo que sube")
             check(Taste.summary(library.tracks, p, [], .week, now: now).seconds == 3 * (library.tracks.first { $0.id == one.id }?.duration ?? 0), "tiempo escuchando")
+            // Listas automáticas, con canciones de mentira: fechas y escuchas a medida.
+            func song(_ name: String, _ days: Double, _ kind: Track.Kind = .music) -> Track {
+                Track(id: name, url: one.url, kind: kind, title: name, artist: "", duration: 1, added: now.addingTimeInterval(-days * d))
+            }
+            let fresh = song("nueva", 2), mid = song("media", 40), old = song("vieja", 300), never = song("nunca", 200), loved = song("querida", 400)
+            let video = song("vídeo", 1, .video)
+            let all = [fresh, mid, old, never, loved, video]
+            let q: [String: Listening.Plays] = [
+                fresh.id: .init(count: 1, last: now.addingTimeInterval(-d)),
+                old.id: .init(count: 2, last: now.addingTimeInterval(-90 * d)),
+                loved.id: .init(count: 9, last: now.addingTimeInterval(-70 * d)),
+                video.id: .init(count: 20, last: now)
+            ]
+            check(Taste.smart(.recent, all, q, now: now).map(\.id) == ["nueva", "media", "nunca", "vieja", "querida"], "añadidas hace poco, sin vídeos")
+            check(Taste.smart(.most, all, q, now: now).map(\.id) == ["querida", "vieja", "nueva"], "las más escuchadas")
+            check(Taste.smart(.forgotten, all, q, now: now).map(\.id) == ["querida", "vieja", "nunca"], "las que hace tiempo que no suenan")
         }
         if let new = try? await library.edit(one, tags: .init(title: "Nueva", artist: "Alguien & Cía", album: "Mundo")) {
             check(listening.plays[new.id]?.count == 2 && listening.plays[one.id] == nil, "al cambiar el nombre no se pierden las escuchas")
