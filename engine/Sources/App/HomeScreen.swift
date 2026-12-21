@@ -280,6 +280,17 @@ private struct TopRow: View {
         HStack(spacing: 14) {
             Text("\(rank)").font(.title3.bold()).monospacedDigit().foregroundStyle(Theme.sky).frame(width: 26, alignment: .trailing)
             Artwork(track: row.track, pixels: 120, radius: 7).frame(width: 44, height: 44)
+                .overlay {
+                    // Como en el resto de listas: al pasar el ratón, el play encima de la carátula.
+                    if hover {
+                        Button { model.play(row.track, in: list) } label: {
+                            Image(systemName: "play.fill").font(.system(size: 17)).foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Reproducir \(row.track.title)")
+                    }
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.track.title).fontWeight(.medium).lineLimit(1)
                 Text(row.track.artist.isEmpty ? row.track.album : row.track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
