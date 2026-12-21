@@ -349,5 +349,17 @@ struct AlvidiPlayApp: App {
                 Button("Buscar repetidas") { model.nowPlayingOpen = false; model.search = ""; model.screen = .repeats }
             }
         }
+
+        // Ventana pequeña aparte: la principal (con su lado izquierdo) sigue a la vista y se puede usar.
+        Window("Traer de Apple Music", id: "applemusic") {
+            AppleMusicSheet()
+                .environmentObject(model)
+                .environmentObject(model.library)
+                .environmentObject(model.downloader)
+                .environmentObject(model.tool)
+                .tint(Theme.blue)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.topTrailing)
     }
 }

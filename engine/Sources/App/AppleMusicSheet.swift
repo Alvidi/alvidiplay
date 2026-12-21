@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Ventana aparte, por encima de la principal: se escucha en el YouTube de la app y se baja una a una.
 /// Busca en YouTube Music lo que hay en la app Música y baja en audio lo que se marque.
 @MainActor
 final class AppleMusicImport: ObservableObject {
@@ -14,6 +15,8 @@ final class AppleMusicImport: ObservableObject {
         var similar: String?
         /// El vídeo elegido para bajar; nil, no se baja.
         var pick: String?
+        /// Ya mandada a Descargar desde su propio botón.
+        var sent = false
     }
     @Published var export: AppleMusic.Export?
     @Published var fileName = ""
@@ -80,7 +83,7 @@ final class AppleMusicImport: ObservableObject {
         }
     }
 
-    var chosen: [String] { rows.compactMap(\.pick) }
+    var chosen: [String] { rows.filter { !$0.sent }.compactMap(\.pick) }
     var done: Int { rows.filter { $0.have || $0.verdict != nil }.count }
 }
 
@@ -94,7 +97,6 @@ struct AppleMusicSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Traer de Apple Music").font(.title2.bold())
             if let export = work.export {
                 HStack {
                     Picker("Qué traer", selection: $work.source) {
@@ -114,8 +116,8 @@ struct AppleMusicSheet: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     if work.searching { ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))) { Text("Buscando \(work.done) de \(work.rows.count)…").font(.callout) } }
-                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0) { listen($0) } } } }
-                        .frame(minHeight: 260, maxHeight: 420)
+                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0, listen: listen, download: download) } } }
+                        .frame(minHeight: 220, maxHeight: 380)
                     Text(summary).font(.callout).foregroundStyle(.secondary)
                 }
             } else { start }
@@ -131,17 +133,23 @@ struct AppleMusicSheet: View {
                 }
             }
         }
-        .padding(24).frame(width: 640)
+        .padding(20).frame(width: 620)
+        .background(FloatAbove())
         .onDrop(of: [.fileURL], isTargeted: nil) { items in
             _ = items.first?.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in work.open(url) } } }
             return true
         }
     }
 
-    /// Abre esa canción en YouTube Music, dentro de AlvidiPlay. Lo encontrado se queda guardado.
+    /// Abre esa canción en el YouTube de AlvidiPlay. Esta ventana sigue abierta encima.
     private func listen(_ id: String) {
-        dismiss()
         if let url = URL(string: YouTubeLink.song(id)) { model.openYouTube(url) }
+    }
+
+    /// Solo esa, en audio, a la cola de Descargar.
+    private func download(_ row: Binding<AppleMusicImport.Row>, _ id: String) {
+        downloader.add(YouTubeLink.page(id), mode: .audio)
+        row.wrappedValue.sent = true; row.wrappedValue.pick = nil
     }
 
     private var summary: String {
@@ -170,9 +178,10 @@ struct AppleMusicSheet: View {
     private struct RowView: View {
         @Binding var row: AppleMusicImport.Row
         let listen: (String) -> Void
+        let download: (Binding<AppleMusicImport.Row>, String) -> Void
         var body: some View {
             HStack(spacing: 10) {
-                Toggle("", isOn: Binding(get: { row.pick != nil }, set: { on in row.pick = on ? first : nil })).labelsHidden().disabled(first == nil || row.have)
+                Toggle("", isOn: Binding(get: { row.pick != nil }, set: { on in row.pick = on ? first : nil })).labelsHidden().disabled(first == nil || row.have || row.sent)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         if let similar = row.similar, !row.have {
@@ -186,7 +195,14 @@ struct AppleMusicSheet: View {
                 Spacer()
                 status
                 if let id = row.pick ?? first, !row.have {
-                    IconButton(symbol: "play.circle", label: "Escucharla en YouTube Music", size: 15) { listen(id) }
+                    Button { listen(id) } label: { Label("YouTube", systemImage: "play.rectangle") }
+                        .help("Ábrela en YouTube para comprobar que es la buena")
+                    if row.sent {
+                        Label("En descargas", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+                    } else {
+                        Button { download($row, id) } label: { Label("Descargar", systemImage: "arrow.down.circle") }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
             .padding(.vertical, 5).padding(.horizontal, 6)
@@ -199,19 +215,34 @@ struct AppleMusicSheet: View {
                 switch row.verdict {
                 case nil: ProgressView().controlSize(.small)
                 case .missing: Text("No encontrada").font(.callout).foregroundStyle(.secondary)
-                case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 280, alignment: .trailing)
+                case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 200, alignment: .trailing)
                         .help("Canción oficial en YouTube Music: mismo artista, mismo nombre y misma duración")
                 case .doubtful(let all):
                     Picker("Cuál", selection: $row.pick) {
                         Text("Ninguna").tag(String?.none)
                         ForEach(all, id: \.id) { Text(Self.text($0)).tag(String?.some($0.id)) }
-                    }.labelsHidden().frame(maxWidth: 280)
+                    }.labelsHidden().frame(maxWidth: 200).disabled(row.sent)
                 }
             }
         }
         static func text(_ c: AppleMusic.Candidate) -> String {
             let time = c.seconds.map { String(format: " · %d:%02d", Int($0) / 60, Int($0) % 60) } ?? ""
             return "\(c.title) — \(c.artist)\(c.album.isEmpty ? "" : " · " + c.album)\(time)"
+        }
+    }
+}
+
+/// Que la ventana de Apple Music se quede encima de la principal (y se esconda al cambiar de programa).
+private struct FloatAbove: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
+    private final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            // Solo en su propia ventana (las pruebas la pintan dentro de otra).
+            DispatchQueue.main.async { [weak self] in
+                guard let window = self?.window, window.identifier?.rawValue.hasPrefix("applemusic") == true || window.title == "Traer de Apple Music" else { return }
+                window.level = .floating; window.hidesOnDeactivate = true
+            }
         }
     }
 }

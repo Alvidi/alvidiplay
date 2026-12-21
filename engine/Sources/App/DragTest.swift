@@ -451,6 +451,21 @@ enum DragTest {
             sheet.appearance = NSAppearance(named: .darkAqua); sheet.wantsLayer = true; sheet.layer?.backgroundColor = NSColor.darkGray.cgColor
             sheet.frame.size = sheet.fittingSize
             window.contentView?.addSubview(sheet); await shoot("14-editar", sheet); sheet.removeFromSuperview()
+            // Traer de Apple Music, con una ya mandada a descargas, otra dudosa y otra que ya tienes.
+            let work = AppleMusicImport.shared
+            let songs = [AppleMusic.Song(name: "Cha-La Head-Cha-La", artist: "Hironobu Kageyama", seconds: 214), AppleMusic.Song(name: "Enemy", artist: "Imagine Dragons", seconds: 214),
+                         AppleMusic.Song(name: "Butter-Fly", artist: "Kōji Wada", seconds: 214), AppleMusic.Song(name: song.title, artist: song.artist, seconds: nil)]
+            let c = { (id: String, s: AppleMusic.Song) in AppleMusic.Candidate(id: id, title: s.name, artist: s.artist, album: "Single", seconds: 214) }
+            work.export = AppleMusic.Export(songs: songs)
+            work.rows = [.init(song: songs[0], verdict: .sure(c("aaaaaaaaaaa", songs[0])), pick: "aaaaaaaaaaa"),
+                         .init(song: songs[1], verdict: .sure(c("bbbbbbbbbbb", songs[1])), sent: true),
+                         .init(song: songs[2], verdict: .doubtful([c("ccccccccccc", songs[2]), c("ddddddddddd", songs[2])])),
+                         .init(song: songs[3], have: true)]
+            let apple = NSHostingView(rootView: AppleMusicSheet().environmentObject(model).environmentObject(model.library).environmentObject(model.downloader).environmentObject(model.tool))
+            apple.appearance = NSAppearance(named: .darkAqua); apple.wantsLayer = true; apple.layer?.backgroundColor = NSColor.darkGray.cgColor
+            apple.frame.size = apple.fittingSize
+            window.contentView?.addSubview(apple); await shoot("22-apple-music", apple); apple.removeFromSuperview()
+            work.export = nil; work.rows = []
             for n in ["OTS Covers", "Gimnasio por la mañana"] { model.library.addPlaylist(n, items: [song.id] + model.library.music.prefix(4).map(\.id)) }
             model.screen = .music; await shoot("15-listas")
         }
