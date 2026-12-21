@@ -256,6 +256,8 @@ struct TrackList: View {
         init(_ row: CGRect, _ list: CGRect) { left = max(0, row.minX - list.minX); right = max(0, list.maxX - row.maxX) }
     }
     @State private var edges = Edges()
+    /// La fila que tiene el ratón encima.
+    @State private var hovered: String?
 
     var body: some View { GeometryReader { g in content(g.frame(in: .global)) } }
 
@@ -270,7 +272,8 @@ struct TrackList: View {
         SortBar(order: order, press: press, leading: edges.left + 100, trailing: edges.right + 44, lists: column).padding(.top, 8)
         List(selection: $selection) {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { n, track in
-                TrackRow(track: track, on: player.current?.id == track.id, playing: player.playing, lists: homes[track.id] ?? [], column: column) { model.play(track, in: tracks) }
+                TrackRow(track: track, on: player.current?.id == track.id, playing: player.playing, lists: homes[track.id] ?? [], column: column, marked: selection.contains(track.id),
+                         hovered: { over in if over { hovered = track.id } else if hovered == track.id { hovered = nil } }) { model.play(track, in: tracks) }
                     .background { GeometryReader { row in
                         let f = row.frame(in: .global)
                         Color.clear.onAppear { edges = Edges(f, list) }.onChange(of: f.width) { _, _ in edges = Edges(f, list) }
@@ -279,10 +282,13 @@ struct TrackList: View {
                     .background(DragArea(tracks: { selection.contains(track.id) ? tracks.filter { selection.contains($0.id) } : [track] },
                                          enabled: { !model.nowPlayingOpen }, clear: { selection = [] }, select: { if !selection.contains(track.id) { selection = [track.id] } }).padding(.horizontal, -20).padding(.vertical, -4))
                     .listRowSeparator(.hidden)
-                    // Lo que suena, en azul todo el rato. Las demás, una sí y otra no, con una franja muy suave.
-                    .listRowBackground(Rectangle().fill(player.current?.id == track.id
-                        ? AnyShapeStyle(LinearGradient(colors: [Theme.blue.opacity(0.62), Theme.blue.opacity(0.26)], startPoint: .leading, endPoint: .trailing))
-                        : AnyShapeStyle(.white.opacity(selection.contains(track.id) ? 0.16 : n.isMultiple(of: 2) ? 0.04 : 0))))
+                    // Como en Apple Music: la marcada, entera en azul; la que tiene el ratón encima, algo más clara;
+                    // lo que suena, con su degradado; las demás, una sí y otra no, con una franja muy suave.
+                    .listRowBackground(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
+                        selection.contains(track.id) ? AnyShapeStyle(Theme.blue)
+                        : player.current?.id == track.id ? AnyShapeStyle(LinearGradient(colors: [Theme.blue.opacity(0.5), Theme.blue.opacity(0.2)], startPoint: .leading, endPoint: .trailing))
+                        : AnyShapeStyle(.white.opacity(hovered == track.id ? 0.10 : n.isMultiple(of: 2) ? 0.04 : 0)))
+                        .padding(.horizontal, 6).padding(.vertical, 1))
             }
             .onInsert(of: movable ? [.alvidiTrack] : []) { place, _ in
                 let ids = draggedTracks()
@@ -325,12 +331,15 @@ private struct TrackRow: View {
     let track: Track
     let on: Bool, playing: Bool
     let lists: [Library.Playlist], column: CGFloat?
+    /// Marcada: va sobre azul, así que lo azul pasa a blanco.
+    let marked: Bool
+    let hovered: (Bool) -> Void
     let play: () -> Void
     @State private var hover = false
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: playing ? "speaker.wave.2.fill" : "speaker.fill").foregroundStyle(Theme.sky)
+            Image(systemName: playing ? "speaker.wave.2.fill" : "speaker.fill").foregroundStyle(marked ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.sky))
                 .frame(width: 20).opacity(on ? 1 : 0).accessibilityLabel("Sonando").accessibilityHidden(!on)
             Artwork(track: track, pixels: 120, radius: 7).frame(width: 44, height: 44)
                 .overlay {
@@ -344,7 +353,7 @@ private struct TrackRow: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).fontWeight(on ? .bold : .medium).foregroundStyle(on ? AnyShapeStyle(Theme.sky) : AnyShapeStyle(.primary)).lineLimit(1)
+                Text(track.title).fontWeight(on ? .bold : .medium).foregroundStyle(on && !marked ? AnyShapeStyle(Theme.sky) : AnyShapeStyle(.primary)).lineLimit(1)
                 HStack(spacing: 5) {
                     if !track.artist.isEmpty { Text(track.artist) }
                 }
@@ -359,7 +368,7 @@ private struct TrackRow: View {
         }
         .padding(.vertical, 3).padding(.horizontal, 12)
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .onHover { hover = $0; hovered($0) }
     }
 }
 

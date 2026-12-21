@@ -141,7 +141,14 @@ struct DragArea: NSViewRepresentable {
         /// Está en una fila de una lista (no en una tarjeta de vídeo).
         var inList: Bool { table != nil }
         var table: NSTableView? { var v = superview; while let s = v { if let t = s as? NSTableView { return t }; v = s.superview }; return nil }
-        override func viewDidMoveToWindow() { if window != nil { DragController.shared.add(self) } }
+        override func viewDidMoveToWindow() {
+            guard window != nil else { return }
+            DragController.shared.add(self)
+            // El marcado lo pinta la propia fila, en azul y redondeado: fuera la franja gris de macOS por detrás.
+            DispatchQueue.main.async { [weak self] in
+                if let table = self?.table, table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+            }
+        }
     }
     func makeNSView(context: Context) -> Area { Area() }
     func updateNSView(_ view: Area, context: Context) { view.tracks = tracks; view.enabled = enabled; view.clear = clear; view.select = select }

@@ -247,6 +247,13 @@ enum DragTest {
             press(1, []); await pause(0.4)
             press(3, .shift); await pause(0.4)
             check(table.selectedRowIndexes == IndexSet(1...3), "⇧ + clic coge seguidas: \(Array(table.selectedRowIndexes))")
+            if let i = CommandLine.arguments.firstIndex(of: "--fotos"), i + 1 < CommandLine.arguments.count {
+                await pause(0.8); host.layoutSubtreeIfNeeded()
+                if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]).appendingPathComponent("24-seleccion.png"))
+                }
+            }
             press(5, .command); await pause(0.4)
             check(table.selectedRowIndexes == IndexSet([1, 2, 3, 5]), "⌘ + clic añade una suelta: \(Array(table.selectedRowIndexes))")
             press(2, .command); await pause(0.4)
