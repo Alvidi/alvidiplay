@@ -42,7 +42,8 @@ final class AppleMusicImport: ObservableObject {
         let music = library.music, videos = Set(library.tracks.compactMap(\.youtube))
         rows = songs.filter { seen.insert($0).inserted }.map { song in
             let have = AppleMusic.have(song, in: music)
-            var row = Row(song: song, have: have, similar: have ? nil : AppleMusic.similar(song, in: music).map { [$0.title, $0.artist].filter { !$0.isEmpty }.joined(separator: " — ") })
+            // Sin aviso de «parece que ya la tienes»: las repetidas ya se juntan solas en «Repetidas».
+            var row = Row(song: song, have: have)
             // Lo ya buscado antes (si se paró a medias) no se vuelve a buscar.
             if !have, let v = found[song] { apply(v, to: &row, videos: videos) }
             return row
