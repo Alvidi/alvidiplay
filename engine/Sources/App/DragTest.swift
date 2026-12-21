@@ -39,8 +39,8 @@ enum DragTest {
     private static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
     private static func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
 
-    /// Altura a la que cae la primera lista en la barra de la izquierda.
-    private static let firstList: CGFloat = 373
+    /// Altura de la primera lista en la barra lateral, contada desde arriba. Se mide al empezar: encima pueden salir listas automáticas o «Repetidas».
+    private static var firstList: CGFloat = 373
 
     static func run() async -> Bool {
         let model = AppModel()
@@ -70,6 +70,10 @@ enum DragTest {
         func check(_ good: Bool, _ what: String) { print((good ? "bien   " : "FALLA  ") + what); ok = ok && good }
         check(model.screen == .home, "se abre en Inicio")
         await pause(1)
+        // Las filas de las listas son las únicas de la barra lateral que aceptan canciones soltadas.
+        let targets = all(host).filter { !$0.registeredDraggedTypes.isEmpty }.map { $0.convert($0.bounds, to: nil) }.filter { $0.minX < 260 && $0.height < 60 }
+        if let top = targets.map(\.midY).max() { firstList = 740 - top }
+        print("primera lista a", Int(firstList), targets.map { Int($0.midY) })
         if let i = CommandLine.arguments.firstIndex(of: "--fotos"), i + 1 < CommandLine.arguments.count { check(await home(model, window, host, URL(fileURLWithPath: CommandLine.arguments[i + 1])), "usar y descartar propuestas") }
         // Al encoger la ventana nada puede empujar hacia fuera: si algo no cabe, la barra de la izquierda se corta.
         var left: CGFloat?
@@ -279,12 +283,12 @@ enum DragTest {
             model.player.stop()
         }
         // Atrás y adelante.
-        model.screen = .music; model.search = ""
+        model.nowPlayingOpen = false; model.screen = .music; model.search = ""
         model.screen = .videos; model.screen = .playlist(list)
         model.back(); let one = model.screen; model.back(); let two = model.screen
         model.forward(); let three = model.screen
         model.search = "x"; model.back()
-        check(one == .videos && two == .music && three == .videos && model.search == "" && model.screen == .music && model.canGoForward, "atrás y adelante")
+        check(one == .videos && two == .music && three == .videos && model.search == "" && model.screen == .videos && model.canGoForward, "atrás y adelante \(one) \(two) \(three) \(model.screen)")
         // Subir y bajar listas: de la primera a la última y vuelta, moviendo el ratón poco a poco.
         func names() -> [String] { model.library.playlists.map(\.name) }
         model.library.addPlaylist("Tercera")

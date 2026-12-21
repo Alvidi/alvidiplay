@@ -185,7 +185,7 @@ enum Taste {
 
     /// Listas que se hacen solas con lo que hay y lo que se escucha. Solo música.
     enum Smart: String, CaseIterable, Identifiable, Hashable, Sendable {
-        case recent = "Añadidas hace poco", most = "Las más escuchadas", forgotten = "Hace tiempo que no suenan"
+        case recent = "Recientes", most = "Más escuchadas", forgotten = "Olvidadas"
         var id: Self { self }
         var symbol: String { switch self { case .recent: "sparkles"; case .most: "flame"; case .forgotten: "hourglass" } }
         var empty: String {
