@@ -229,7 +229,8 @@ enum DragTest {
             check(table.selectedRowIndexes == [2] && model.player.current == nil, "un clic selecciona: \(Array(table.selectedRowIndexes))")
             click(1); click(2); await pause(0.5)
             check(model.player.current?.id == model.library.music.sorted { $0.added > $1.added }[2].id, "doble clic reproduce: \(model.player.current?.title ?? "nada")")
-            model.player.stop()
+            // Con algo sonando, que es como se usa: la barra de abajo se redibuja todo el rato.
+            if let long = model.library.music.max(by: { $0.duration < $1.duration }) { model.play(long, in: model.library.music) }
             // Varias a la vez: ⇧ coge desde la marcada hasta esa, ⌘ añade o quita una suelta.
             func press(_ row: Int, _ flags: NSEvent.ModifierFlags) {
                 let at = table.convert(NSPoint(x: 400, y: table.rect(ofRow: row).midY), to: nil)
@@ -260,6 +261,22 @@ enum DragTest {
             press(4, .shift); await pause(0.4)
             press(3, []); await pause(0.6)
             check(table.selectedRowIndexes == [3], "un clic normal en una de las marcadas deja solo esa: \(Array(table.selectedRowIndexes))")
+            // Como Alberto: marca tres con ⇧, pulsa en otro sitio y sigue eligiendo.
+            func pressAt(_ at: NSPoint, _ flags: NSEvent.ModifierFlags) {
+                func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: at, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                let up = mouse(.leftMouseUp)
+                RunLoop.main.add(Timer(timeInterval: 0.12, repeats: false) { _ in NSApp.postEvent(up, atStart: false) }, forMode: .common)
+                NSApp.sendEvent(mouse(.leftMouseDown))
+            }
+            press(1, []); await pause(0.4)
+            press(3, .shift); await pause(0.4)
+            let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                       context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+            NSApp.sendEvent(esc); await pause(0.5)
+            check(table.selectedRowIndexes.isEmpty, "Esc quita la selección: \(Array(table.selectedRowIndexes))")
             table.selectRowIndexes([], byExtendingSelection: false)
             // Y dentro de una lista, donde además se pueden mover a mano.
             model.screen = .playlist(list)
@@ -279,9 +296,23 @@ enum DragTest {
                 check(inside.selectedRowIndexes == IndexSet(0...2), "en una lista, ⇧ + clic coge seguidas: \(Array(inside.selectedRowIndexes))")
                 tap(1, .command); await pause(0.4)
                 check(inside.selectedRowIndexes == IndexSet([0, 2]), "en una lista, ⌘ + clic quita una: \(Array(inside.selectedRowIndexes))")
+                // Como en el Finder: un clic en el hueco que queda bajo la última quita la selección, y se sigue eligiendo.
+                let empty = inside.convert(NSPoint(x: 400, y: inside.rect(ofRow: inside.numberOfRows - 1).maxY + 60), to: nil)
+                func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: empty, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                NSApp.postEvent(mouse(.leftMouseUp), atStart: false)
+                NSApp.sendEvent(mouse(.leftMouseDown))
+                await pause(0.5)
+                let after = Array(inside.selectedRowIndexes)
+                tap(0, []); await pause(0.4)
+                tap(1, .shift); await pause(0.4)
+                check(after.isEmpty && inside.selectedRowIndexes == IndexSet(0...1), "un clic en el hueco quita la selección (\(after)) y se sigue eligiendo: \(Array(inside.selectedRowIndexes))")
                 inside.selectRowIndexes([], byExtendingSelection: false)
             } else { check(false, "no hay tabla en la lista") }
             model.screen = .music
+            model.player.stop()
             await pause(1)
         }
         // Editar canción: se pulsa en el campo y se escribe, como una persona.

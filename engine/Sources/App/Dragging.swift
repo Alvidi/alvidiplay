@@ -19,6 +19,7 @@ final class DragController: NSObject, NSDraggingSource {
     static let shared = DragController()
     private let areas = NSHashTable<DragArea.Area>.weakObjects()
     private var monitor: Any?
+    private var escape: Any?
     /// Para las pruebas: recibe lo que se iba a arrastrar en vez de empezar un arrastre de verdad.
     var rehearsal: (([NSPasteboardItem]) -> Void)?
 
@@ -28,10 +29,32 @@ final class DragController: NSObject, NSDraggingSource {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
             MainActor.assumeIsolated { DragController.shared.pressed(event) }
         }
+        // Esc quita la selección de la lista en la que se está, como en el Finder.
+        escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53, event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+                  let window = event.window, window.attachedSheet == nil, !(window.firstResponder is NSText) else { return event }
+            return MainActor.assumeIsolated { DragController.shared.clearAll(in: window) } ? nil : event
+        }
+    }
+
+    /// Quita la selección de las listas que se ven en esa ventana.
+    private func clearAll(in window: NSWindow) -> Bool {
+        var done = false
+        for area in areas.allObjects where area.window === window { if let t = area.table, clear(t) { done = true } }
+        return done
+    }
+
+    /// Quita la selección de esa lista. Devuelve si había algo que quitar.
+    @discardableResult
+    private func clear(_ table: NSTableView) -> Bool {
+        guard !table.selectedRowIndexes.isEmpty, let area = areas.allObjects.first(where: { $0.table === table }) else { return false }
+        area.clear()
+        return true
     }
 
     /// Espera a ver qué hace el ratón: si se mueve, arrastra; si se suelta, era un clic y sigue su camino normal.
     private func pressed(_ down: NSEvent) -> NSEvent? {
+        if let window = down.window, down.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty { clearIfEmpty(window, down) }
         guard let window = down.window,
               let area = areas.allObjects.first(where: { $0.window === window && $0.visibleRect.contains($0.convert(down.locationInWindow, from: nil)) }),
               area.enabled() else { return down }
@@ -51,6 +74,18 @@ final class DragController: NSObject, NSDraggingSource {
             }
         }
         return down
+    }
+
+    /// Como en el Finder: pulsar en un hueco de la lista, sin canción debajo, quita la selección.
+    private func clearIfEmpty(_ window: NSWindow, _ down: NSEvent) {
+        var tables: [NSTableView] = []
+        for area in areas.allObjects where area.window === window {
+            if let t = area.table, !tables.contains(where: { $0 === t }) { tables.append(t) }
+        }
+        for table in tables where !table.selectedRowIndexes.isEmpty {
+            guard let scroll = table.enclosingScrollView, scroll.bounds.contains(scroll.convert(down.locationInWindow, from: nil)) else { continue }
+            if table.row(at: table.convert(down.locationInWindow, from: nil)) == -1 { clear(table) }
+        }
     }
 
     private func begin(_ area: DragArea.Area, _ event: NSEvent) {
@@ -88,18 +123,22 @@ final class DragController: NSObject, NSDraggingSource {
 struct DragArea: NSViewRepresentable {
     let tracks: () -> [Track]
     let enabled: () -> Bool
+    /// Quita la selección de la lista en la que está.
+    var clear: () -> Void = {}
 
     final class Area: NSView {
         var tracks: () -> [Track] = { [] }
         var enabled: () -> Bool = { true }
+        var clear: () -> Void = {}
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         /// Está en una fila de una lista (no en una tarjeta de vídeo).
-        var inList: Bool { var v = superview; while let s = v { if s is NSTableView { return true }; v = s.superview }; return false }
+        var inList: Bool { table != nil }
+        var table: NSTableView? { var v = superview; while let s = v { if let t = s as? NSTableView { return t }; v = s.superview }; return nil }
         override func viewDidMoveToWindow() { if window != nil { DragController.shared.add(self) } }
     }
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) { view.tracks = tracks; view.enabled = enabled }
+    func updateNSView(_ view: Area, context: Context) { view.tracks = tracks; view.enabled = enabled; view.clear = clear }
 }
 
 /// Lo que acompaña al ratón.
