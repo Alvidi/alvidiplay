@@ -1,19 +1,21 @@
 import SwiftUI
 
-/// Lo primero que se ve: destacados, tu top, ideas de YouTube Music, lo nuevo y tus listas.
+/// Lo primero que se ve: destacados, ideas de YouTube Music, tu top con tus estadísticas, lo nuevo y tus listas.
 struct HomeScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
     @State private var turn = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
     @AppStorage("inicio.periodo") private var period: Taste.Period = .month
+    @AppStorage("inicio.año") private var year = Taste.calendar.component(.year, from: Date())
+    @State private var allStats = false
 
     var body: some View {
         let new = library.tracks.sorted { $0.added > $1.added }
         let ideas = Taste.ideas(library.tracks, listening.plays, turn: turn)
         let mix = Taste.weekMix(library.tracks, listening.plays)
-        let top = Taste.top(library.tracks, listening.plays, period)
-        let summary = Taste.summary(library.tracks, listening.plays, library.playlists, period)
+        let top = Taste.top(library.tracks, listening.plays, period, year: year)
+        let summary = Taste.summary(library.tracks, listening.plays, library.playlists, period, year: year)
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: "Inicio") { EmptyView() }
             if library.tracks.isEmpty {
@@ -21,29 +23,36 @@ struct HomeScreen: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 30) {
-                        TidySection()
                         section("Destacado para ti") {
                             HStack(spacing: 16) { MixCard(tracks: mix); ChartsCard() }.frame(height: 230)
-                        }
-                        if !listening.plays.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack {
-                                    Text("Tu top").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                                    Spacer()
-                                    Picker("Periodo", selection: $period) { ForEach(Taste.Period.allCases) { Text($0.rawValue).tag($0) } }
-                                        .pickerStyle(.segmented).labelsHidden().frame(width: 240)
-                                }
-                                TopList(rows: top, summary: summary, period: period)
-                            }
                         }
                         if !ideas.isEmpty { section("Para descubrir en YouTube Music", more: { turn += 1 }) {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) { ForEach(ideas) { IdeaCard(idea: $0) } }
                         } }
+                        if !listening.plays.isEmpty {
+                            VStack(alignment: .leading, spacing: 14) {
+                                HStack {
+                                    Text("Tu top").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                                    Spacer()
+                                    if period == .year {
+                                        Picker("Año", selection: $year) { ForEach(Taste.years(listening.plays), id: \.self) { Text(String($0)).tag($0) } }
+                                            .labelsHidden().fixedSize()
+                                    }
+                                    Picker("Periodo", selection: $period) { ForEach(Taste.Period.allCases) { Text($0.rawValue).tag($0) } }
+                                        .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+                                }
+                                TopList(rows: top, summary: summary, period: period, year: year)
+                                StatsPanel(period: period, year: year, first: top.first?.track)
+                                Button { allStats = true } label: { Label("Ver todas tus estadísticas", systemImage: "chart.bar.xaxis") }
+                                    .controlSize(.large)
+                            }
+                        }
                         section("Recién añadido") { TileRow(tracks: new) }
                         if !library.playlists.isEmpty { section("Tus listas") { PlaylistRow() } }
                     }
                     .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 16)
                 }
+                .sheet(isPresented: $allStats) { AllStatsSheet().environmentObject(model).environmentObject(library).environmentObject(listening) }
             }
         }
     }
@@ -129,12 +138,13 @@ private struct IdeaCard: View {
     }
 }
 
-/// «Por ordenar»: lo recién bajado con el nombre, el artista y el grupo que propone AlvidiPlay.
+/// «Por ordenar», en Descargar: lo recién bajado con el nombre y el artista que propone AlvidiPlay.
 struct TidySection: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var downloader: Downloader
     @State private var saving = false
+    @State private var more = false
 
     var body: some View {
         let all = downloader.proposals
@@ -146,11 +156,17 @@ struct TidySection: View {
                     if saving { ProgressView().controlSize(.small) }
                     if all.count > 1 { Button("Usar todas") { use(all) } }
                 }
-                // Todas, aunque sean muchas: con más de cinco se desplaza dentro.
-                if all.count > 5 {
-                    ScrollView { LazyVStack(alignment: .leading, spacing: 8) { ForEach(all) { row($0) } } }.frame(height: 300)
-                    Text("\(all.count) canciones por repasar").font(.callout).foregroundStyle(.secondary)
-                } else { ForEach(all) { row($0) } }
+                ForEach(all.prefix(4)) { row($0) }
+                // Las demás se despliegan debajo, en una zona con su propio scroll, para que no ocupen toda la pantalla.
+                if all.count > 4 {
+                    if more {
+                        ScrollView { LazyVStack(alignment: .leading, spacing: 8) { ForEach(all.dropFirst(4)) { row($0) } } }
+                            .frame(height: CGFloat(min(all.count - 4, 6)) * 50)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    Button(more ? "Ver menos" : "Ver más (\(all.count - 4))") { withAnimation(.snappy) { more.toggle() } }
+                        .buttonStyle(.link)
+                }
             }
             .padding(14).glass(18).disabled(saving)
         }
@@ -161,9 +177,7 @@ struct TidySection: View {
             Artwork(track: p.track, pixels: 120, radius: 7).frame(width: 42, height: 42)
             VStack(alignment: .leading, spacing: 3) {
                 Text(p.tags.title).fontWeight(.medium).lineLimit(1).help("Ahora: \(p.track.title)")
-                HStack(spacing: 8) {
-                    if !p.tags.artist.isEmpty { Text(p.tags.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-                }
+                if !p.tags.artist.isEmpty { Text(p.tags.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer()
             if let id = p.track.youtube, let url = URL(string: YouTubeLink.page(id)) {
@@ -234,18 +248,19 @@ private struct TopList: View {
     let rows: [Taste.Ranked]
     let summary: Taste.Summary
     let period: Taste.Period
+    let year: Int
     var body: some View {
         // Con la ventana estrecha, el resumen pasa debajo en vez de empujar hacia fuera.
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 20) { list.frame(minWidth: 460); SummaryCard(summary: summary, period: period).frame(width: 230) }
-            VStack(alignment: .leading, spacing: 14) { list; SummaryCard(summary: summary, period: period).frame(maxWidth: 360) }
+            HStack(alignment: .top, spacing: 20) { list.frame(minWidth: 460); SummaryCard(summary: summary, period: period, year: year).frame(width: 230) }
+            VStack(alignment: .leading, spacing: 14) { list; SummaryCard(summary: summary, period: period, year: year).frame(maxWidth: 360) }
         }
     }
 
     private var list: some View {
             VStack(spacing: 0) {
                 if rows.isEmpty {
-                    Text(period == .week ? "Esta semana aún no has escuchado nada." : "Este mes aún no has escuchado nada.")
+                    Text(period == .week ? "Esta semana aún no has escuchado nada." : period == .month ? "Este mes aún no has escuchado nada." : "En \(String(year)) no escuchaste nada.")
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
@@ -297,16 +312,16 @@ private struct TopRow: View {
 }
 
 private struct SummaryCard: View {
-    let summary: Taste.Summary, period: Taste.Period
+    let summary: Taste.Summary, period: Taste.Period, year: Int
     @EnvironmentObject private var model: AppModel
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(period == .week ? "TU SEMANA" : period == .month ? "TU MES" : "DESDE EL PRINCIPIO").font(.caption.bold()).foregroundStyle(Theme.sky)
+            Text(period == .week ? "TU SEMANA" : period == .month ? "TU MES" : period == .year ? "TU \(String(year))" : "DESDE EL PRINCIPIO").font(.caption.bold()).foregroundStyle(Theme.sky)
             item("Artista favorito", summary.artist ?? "—")
             if let list = summary.playlist {
                 Button { model.screen = .playlist(list.id) } label: { item("Lista más puesta", list.name) }.buttonStyle(.plain)
             } else { item("Lista más puesta", "—") }
-            item("Tiempo escuchando", time(summary.seconds))
+            item("Tiempo escuchando", Fmt.time(summary.seconds))
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -317,10 +332,6 @@ private struct SummaryCard: View {
             Text(value).font(.headline).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
-    }
-    private func time(_ s: Double) -> String {
-        let m = Int(s / 60)
-        return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
     }
 }
 

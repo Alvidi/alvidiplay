@@ -446,7 +446,8 @@ enum SelfTest {
         let root = box.appendingPathComponent("habitos"), library = Library(fixedRoot: root)
         for n in ["uno", "dos", "tres"] { try? FileManager.default.copyItem(at: samples.appendingPathComponent("a.m4a"), to: root.appendingPathComponent("Música/\(n).m4a")) }
         library.rescan()
-        guard await wait(until: { library.tracks.count == 3 }), let one = library.tracks.first(where: { $0.title == "uno" }), let two = library.tracks.first(where: { $0.title == "dos" }) else { return check(false, "faltan canciones") }
+        guard await wait(until: { library.tracks.count == 3 }), let one = library.tracks.first(where: { $0.title == "uno" }), let two = library.tracks.first(where: { $0.title == "dos" }),
+              let three = library.tracks.first(where: { $0.title == "tres" }) else { return check(false, "faltan canciones") }
         let listening = Listening(library: library), player = Player(remote: false)
         player.volume = 0; player.heard = { listening.add($0) }
         player.play(one, in: [one])
@@ -459,15 +460,25 @@ enum SelfTest {
         listening.add(one); listening.add(two, at: Date().addingTimeInterval(60))
         check(Taste.recent(library.tracks, listening.plays).map(\.id) == [two.id, one.id] && Taste.favorites(library.tracks, listening.plays).map(\.id) == [one.id], "recientes y favoritas")
         do {
-            let now = Date(), d = 86_400.0
+            // Se guardan todas las fechas, sin recortar.
+            let start = Date().addingTimeInterval(-700 * 3600)
+            for i in 0..<600 { listening.add(three, at: start.addingTimeInterval(Double(i) * 3600)) }
+            check(listening.plays[three.id]?.count == 600 && listening.plays[three.id]?.times?.count == 600, "no se recortan las fechas de escucha")
+            check(Listening(library: library).plays[three.id]?.times?.count == 600, "y se guardan todas")
+        }
+        do {
+            // Un miércoles a las ocho de la tarde, en Madrid, con semanas de lunes a domingo.
+            var cal = Taste.calendar; cal.timeZone = TimeZone(identifier: "Europe/Madrid")!
+            func at(_ y: Int, _ m: Int, _ day: Int, _ h: Int = 12) -> Date { cal.date(from: DateComponents(year: y, month: m, day: day, hour: h))! }
+            let now = at(2027, 3, 10, 20), d = 86_400.0
             let p: [String: Listening.Plays] = [
                 one.id: .init(count: 4, last: now.addingTimeInterval(-d), times: [-40, -40, -40, -1].map { now.addingTimeInterval($0 * d) }),
                 two.id: .init(count: 2, last: now.addingTimeInterval(-d), times: [-2, -1].map { now.addingTimeInterval($0 * d) })
             ]
-            let week = Taste.top(library.tracks, p, .week, now: now), ever = Taste.top(library.tracks, p, .ever, now: now)
+            let week = Taste.top(library.tracks, p, .week, now: now, calendar: cal), ever = Taste.top(library.tracks, p, .ever, now: now, calendar: cal)
             check(week.map(\.track.id) == [two.id, one.id] && week.map(\.plays) == [2, 1] && week.allSatisfy { $0.move == .new }, "tu top de la semana")
             check(ever.map(\.track.id) == [one.id, two.id] && ever.map(\.move) == [.same, .new], "tu top de siempre, con lo que sube")
-            check(Taste.summary(library.tracks, p, [], .week, now: now).seconds == 3 * (library.tracks.first { $0.id == one.id }?.duration ?? 0), "tiempo escuchando")
+            check(Taste.summary(library.tracks, p, [], .week, now: now, calendar: cal).seconds == 3 * (library.tracks.first { $0.id == one.id }?.duration ?? 0), "tiempo escuchando")
             // Listas automáticas, con canciones de mentira: fechas y escuchas a medida.
             func song(_ name: String, _ days: Double, _ kind: Track.Kind = .music) -> Track {
                 Track(id: name, url: one.url, kind: kind, title: name, artist: "", duration: 1, added: now.addingTimeInterval(-days * d))
@@ -484,6 +495,46 @@ enum SelfTest {
             check(Taste.smart(.recent, all, q, now: now).map(\.id) == ["nueva", "media", "nunca", "vieja", "querida"], "añadidas hace poco, sin vídeos")
             check(Taste.smart(.most, all, q, now: now).map(\.id) == ["querida", "vieja", "nueva"], "las más escuchadas")
             check(Taste.smart(.forgotten, all, q, now: now).map(\.id) == ["querida", "vieja", "nunca"], "las que hace tiempo que no suenan")
+
+            // Estadísticas, con canciones de mentira y escuchas a medida.
+            func tune(_ name: String, _ artist: String, _ kind: Track.Kind = .music) -> Track {
+                Track(id: name, url: one.url, kind: kind, title: name, artist: artist, duration: 60, added: at(2025, 1, 1))
+            }
+            let a = tune("a", "Ana"), b = tune("b", "Bea"), c = tune("c", "Ana"), e = tune("e", "Ana"), clip = tune("clip", "Bea", .video)
+            let songs = [a, b, c, e, clip]
+            func heard(_ times: [Date], count: Int? = nil, last: Date? = nil) -> Listening.Plays {
+                .init(count: count ?? times.count, last: last ?? times.max()!, times: times)
+            }
+            let s: [String: Listening.Plays] = [
+                // En bucle: tres veces el 2 de mayo de 2026. Esta semana, lunes y martes por la noche.
+                a.id: heard([at(2026, 5, 1, 10), at(2026, 5, 2, 10), at(2026, 5, 2, 11), at(2026, 5, 2, 12), at(2027, 3, 8, 22), at(2027, 3, 9, 22)]),
+                // Tres veces este miércoles por la mañana: la ganadora de la semana.
+                b.id: heard([at(2026, 6, 1, 15), at(2027, 3, 10, 9), at(2027, 3, 10, 10), at(2027, 3, 10, 11)]),
+                // De antes de apuntar las fechas: cinco escuchas, todas el día de la última.
+                c.id: .init(count: 5, last: at(2025, 12, 31, 23)),
+                // Dos con fecha y dos sin ella (cuentan el día de la última, el martes de la semana pasada). Nueva este mes.
+                e.id: heard([at(2027, 3, 1, 8), at(2027, 3, 2, 8)], count: 4),
+                clip.id: heard((0..<9).map { _ in at(2027, 3, 9, 3) })
+            ]
+            check(Taste.years(s, now: now, calendar: cal) == [2027, 2026, 2025], "los años con escuchas")
+            check(Taste.top(songs, s, .year, year: 2026, now: now, calendar: cal).map(\.track.id) == ["a", "b"], "el top de 2026")
+            check(Taste.top(songs, s, .year, year: 2027, now: now, calendar: cal).map(\.track.id) == ["e", "b", "a"], "el top de 2027, sin vídeos")
+            let y25 = Taste.top(songs, s, .year, year: 2025, now: now, calendar: cal)
+            check(y25.map(\.track.id) == ["c"] && y25.first?.plays == 5, "las escuchas sin fecha cuentan el año de la última")
+            let y26 = Taste.stats(songs, s, .year, year: 2026, now: now, calendar: cal)
+            check(y26.artists.map(\.name) == ["Ana", "Bea"] && y26.artists.map(\.plays) == [4, 1], "artistas del año")
+            check(y26.loop == Taste.Loop(track: a, times: 3, day: cal.startOfDay(for: at(2026, 5, 2))), "en bucle")
+            check(Taste.stats(songs, s, .year, year: 2025, now: now, calendar: cal).part == nil, "sin hora apuntada no hay hora favorita")
+            check(Taste.winner(songs, s, now: now, calendar: cal).map { [$0.track.id, "\($0.plays)"] } == ["b", "3"], "ganadora de la semana")
+            let past = Taste.winners(songs, s, now: now, calendar: cal)
+            check(past.map(\.track.id) == ["e"] && past.first?.week == at(2027, 3, 1, 0) && past.first?.plays == 4, "ganadoras de las semanas anteriores \(past.map(\.week))")
+            let wk = Taste.stats(songs, s, .week, now: now, calendar: cal)
+            check(wk.streak == 3 && wk.bestStreak == 3, "racha de días seguidos \(wk.streak) \(wk.bestStreak)")
+            check(Taste.stats(songs, s, .ever, now: now.addingTimeInterval(2 * d), calendar: cal).streak == 0, "la racha se rompe al saltarse un día")
+            check(wk.part == .dawn && wk.weekday == 3, "hora y día favoritos \(String(describing: wk.part)) \(String(describing: wk.weekday))")
+            check(wk.plays == 14 && wk.songs == 3 && wk.seconds == 14 * 60, "escuchas, canciones y tiempo de la semana")
+            check(wk.discoveries.isEmpty && Taste.stats(songs, s, .month, now: now, calendar: cal).discoveries.map(\.id) == ["e"], "descubrimientos del mes")
+            check(Taste.firstHeard(s[a.id]) == at(2026, 5, 1, 10) && Taste.firstHeard(s[c.id]) == at(2025, 12, 31, 23), "la primera vez que la escuchaste")
         }
         if let new = try? await library.edit(one, tags: .init(title: "Nueva", artist: "Alguien & Cía", album: "Mundo")) {
             check(listening.plays[new.id]?.count == 2 && listening.plays[one.id] == nil, "al cambiar el nombre no se pierden las escuchas")

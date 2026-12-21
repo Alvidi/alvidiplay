@@ -6,7 +6,8 @@ import Foundation
 final class Listening: ObservableObject {
     struct Plays: Codable, Equatable, Sendable {
         var count: Int, last: Date
-        /// Cuándo sonó, las últimas veces: para el top de la semana y del mes. Lo guardado antes no lo tiene.
+        /// Cuándo sonó, todas las veces: para el top y las estadísticas. Se guarda entero, para siempre.
+        /// Lo guardado antes puede no tenerlo o tener menos fechas que `count`: esas escuchas cuentan el día de `last`.
         var times: [Date]? = nil
     }
     @Published private(set) var plays: [String: Plays] = [:]
@@ -35,7 +36,7 @@ final class Listening: ObservableObject {
         load()
         var p = plays[track.id] ?? Plays(count: 0, last: date)
         p.count += 1; p.last = max(p.last, date)
-        p.times = Array(((p.times ?? []) + [date]).suffix(500))
+        p.times = (p.times ?? []) + [date]
         plays[track.id] = p
         save()
     }
@@ -102,9 +103,8 @@ enum Taste {
     // MARK: Tu top
 
     enum Period: String, CaseIterable, Identifiable, Sendable {
-        case week = "Semana", month = "Mes", ever = "Siempre"
+        case week = "Semana", month = "Mes", year = "Año", ever = "Siempre"
         var id: Self { self }
-        var days: Double? { switch self { case .week: 7; case .month: 30; case .ever: nil } }
     }
 
     /// Cómo se mueve una canción en el top respecto al periodo anterior.
@@ -115,26 +115,22 @@ enum Taste {
         var id: String { track.id }
     }
 
-    /// Escuchas dentro del periodo y en el periodo de antes (para «Siempre», hasta hace una semana).
-    static func counts(_ plays: [String: Listening.Plays], _ period: Period, now: Date = Date()) -> (now: [String: Int], before: [String: Int]) {
-        var cur: [String: Int] = [:], old: [String: Int] = [:]
-        for (id, p) in plays {
-            let ages = (p.times ?? [p.last]).map { now.timeIntervalSince($0) }
-            if let days = period.days {
-                let len = days * 86_400
-                cur[id] = ages.filter { $0 >= 0 && $0 < len }.count
-                old[id] = ages.filter { $0 >= len && $0 < 2 * len }.count
-            } else {
-                cur[id] = p.count
-                old[id] = p.count - ages.filter { $0 >= 0 && $0 < 7 * 86_400 }.count
-            }
-        }
-        return (cur, old)
+    /// Escuchas dentro del periodo y en el de antes (la semana, el mes o el año anterior; para «Siempre», hasta el lunes).
+    /// `year` elige el año con `.year`; si no, el de `now`.
+    static func counts(_ plays: [String: Listening.Plays], _ period: Period, year: Int? = nil, now: Date = Date(), calendar cal: Calendar = calendar) -> (now: [String: Int], before: [String: Int]) {
+        let (cur, prev) = span(period, year: year, now: now, calendar: cal)
+        if let cur, let prev { return (tally(plays, in: cur), tally(plays, in: prev)) }
+        let monday = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        return (tally(plays, in: nil), plays.mapValues { dates($0).filter { $0 < monday }.count })
     }
 
     /// Tus canciones más escuchadas en el periodo, con si suben, bajan o son nuevas.
-    static func top(_ tracks: [Track], _ plays: [String: Listening.Plays], _ period: Period, now: Date = Date(), limit: Int = 5) -> [Ranked] {
-        let (cur, old) = counts(plays, period, now: now)
+    static func top(_ tracks: [Track], _ plays: [String: Listening.Plays], _ period: Period, year: Int? = nil, now: Date = Date(), calendar cal: Calendar = calendar, limit: Int = 5) -> [Ranked] {
+        let (cur, old) = counts(plays, period, year: year, now: now, calendar: cal)
+        return rank(tracks, plays, cur, old, limit: limit)
+    }
+
+    static func rank(_ tracks: [Track], _ plays: [String: Listening.Plays], _ cur: [String: Int], _ old: [String: Int] = [:], limit: Int) -> [Ranked] {
         let music = tracks.filter { $0.kind == .music }
         func order(_ n: [String: Int]) -> [Track] {
             music.filter { n[$0.id] ?? 0 > 0 }.sorted { (n[$0.id]!, plays[$0.id]!.last, $1.id) > (n[$1.id]!, plays[$1.id]!.last, $0.id) }
@@ -155,8 +151,8 @@ enum Taste {
     }
 
     /// El resumen de al lado del top: artista favorito, lista más puesta y tiempo escuchando.
-    static func summary(_ tracks: [Track], _ plays: [String: Listening.Plays], _ playlists: [Library.Playlist], _ period: Period, now: Date = Date()) -> Summary {
-        let cur = counts(plays, period, now: now).now
+    static func summary(_ tracks: [Track], _ plays: [String: Listening.Plays], _ playlists: [Library.Playlist], _ period: Period, year: Int? = nil, now: Date = Date(), calendar cal: Calendar = calendar) -> Summary {
+        let cur = counts(plays, period, year: year, now: now, calendar: cal).now
         var byArtist: [String: Int] = [:], name: [String: String] = [:]
         for t in tracks { let k = Groups.key(t.artist), n = cur[t.id] ?? 0; guard !k.isEmpty, n > 0 else { continue }; byArtist[k, default: 0] += n; if name[k] == nil { name[k] = t.artist } }
         let artist = byArtist.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { name[$0.key] }
@@ -169,7 +165,8 @@ enum Taste {
     /// «Tu mezcla de la semana»: lo que más escuchas este mes, intercalado con lo que tenías olvidado (más de un mes sin sonar).
     static func weekMix(_ tracks: [Track], _ plays: [String: Listening.Plays], now: Date = Date()) -> [Track] {
         let music = tracks.filter { $0.kind == .music }
-        let liked = top(music, plays, .month, now: now, limit: 12).map(\.track)
+        let month = plays.mapValues { dates($0).filter { let age = now.timeIntervalSince($0); return age >= 0 && age < 30 * 86_400 }.count }
+        let liked = rank(music, plays, month, limit: 12).map(\.track)
         let forgotten = Array(music.filter { plays[$0.id].map { now.timeIntervalSince($0.last) > 30 * 86_400 } ?? false }
             .sorted { (plays[$0.id]!.count, $1.id) > (plays[$1.id]!.count, $0.id) }.prefix(12))
         var out: [Track] = []
