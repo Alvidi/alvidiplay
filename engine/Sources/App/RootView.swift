@@ -70,6 +70,7 @@ struct RootView: View {
                     case .smart(let list): SmartScreen(list: list).id(list)
                     case .browse: BrowserScreen(browser: model.browser)
                     case .download: DownloadScreen().padding(.horizontal, 14)
+                    case .appleMusic: AppleMusicSheet().padding(.horizontal, 14)
                     case .options: OptionsScreen().padding(.horizontal, 14)
                     case .repeats: RepeatsScreen(repeats: model.repeats)
                     }
@@ -142,7 +143,7 @@ struct Sidebar: View {
             .padding(.bottom, 12)
             // ⌘F va al buscador de la pantalla; donde no hay, a este.
             .onChange(of: model.findPressed) { _, _ in
-                if !model.search.isEmpty || [.home, .browse, .download, .options, .repeats].contains(model.screen) { searching = true }
+                if !model.search.isEmpty || [.home, .browse, .download, .appleMusic, .options, .repeats].contains(model.screen) { searching = true }
             }
 
             SidebarRow(screen: .home, title: "Inicio", symbol: "house")
@@ -203,7 +204,7 @@ private struct SidebarRow: View {
     @State private var hover = false
 
     var body: some View {
-        let on = model.screen == screen && model.search.isEmpty
+        let on = (model.screen == screen || (screen == .download && model.screen == .appleMusic)) && model.search.isEmpty
         Button { model.search = ""; model.screen = screen } label: {
             HStack(spacing: 10) {
                 if let cover { Artwork(track: cover, pixels: 120, radius: 5).frame(width: 20, height: 20).padding(.vertical, -2) }

@@ -7,12 +7,12 @@ struct DownloadScreen: View {
     @State private var mode: DownloadMode = .audio
     @State private var hint: String?
     @AppStorage("calidadVideo") private var quality = 2160
-    @Environment(\.openWindow) private var openWindow
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ScreenHeader(title: "Descargar de YouTube") {
-                Button { openWindow(id: "applemusic") } label: { Label("Traer de Apple Music…", systemImage: "music.note.house") }
+                Button { model.screen = .appleMusic } label: { Label("Traer de Apple Music…", systemImage: "music.note.house") }
             }
 
             VStack(alignment: .leading, spacing: 12) {

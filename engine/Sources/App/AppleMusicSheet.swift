@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Ventana aparte, por encima de la principal: se escucha en el YouTube de la app y se baja una a una.
+/// Pantalla dentro de la ventana principal: se mira cada una en el YouTube de la app y se baja una a una.
 /// Busca en YouTube Music lo que hay en la app Música y baja en audio lo que se marque.
 @MainActor
 final class AppleMusicImport: ObservableObject {
@@ -83,6 +83,16 @@ final class AppleMusicImport: ObservableObject {
         }
     }
 
+    /// La que se está mirando en YouTube: desde allí se baja o se vuelve a la lista.
+    struct Checking: Equatable { let row: UUID, video: String, name: String }
+    @Published var checking: Checking?
+    /// Solo esa, en audio, a la cola de Descargar.
+    func send(_ row: UUID, _ video: String, to downloader: Downloader) {
+        downloader.add(YouTubeLink.page(video), mode: .audio)
+        if let i = rows.firstIndex(where: { $0.id == row }) { rows[i].sent = true; rows[i].pick = nil }
+    }
+    func isSent(_ row: UUID) -> Bool { rows.first { $0.id == row }?.sent ?? false }
+
     var chosen: [String] { rows.filter { !$0.sent }.compactMap(\.pick) }
     var done: Int { rows.filter { $0.have || $0.verdict != nil }.count }
 }
@@ -93,10 +103,12 @@ struct AppleMusicSheet: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var downloader: Downloader
     @EnvironmentObject private var tool: DownloadTool
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            ScreenHeader(title: "Traer de Apple Music", subtitle: work.fileName.isEmpty ? nil : work.fileName) {
+                Button { model.screen = .download } label: { Label("Volver a Descargar", systemImage: "chevron.left") }
+            }
             if let export = work.export {
                 HStack {
                     Picker("Qué traer", selection: $work.source) {
@@ -116,41 +128,37 @@ struct AppleMusicSheet: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     if work.searching { ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))) { Text("Buscando \(work.done) de \(work.rows.count)…").font(.callout) } }
-                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0, listen: listen, download: download) } } }
-                        .frame(minHeight: 220, maxHeight: 380)
+                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach($work.rows) { RowView(row: $0, listen: listen, download: download) } }.padding(8) }
+                        .frame(maxHeight: .infinity).glass(18)
                     Text(summary).font(.callout).foregroundStyle(.secondary)
                 }
-            } else { start }
+            } else { start; Spacer() }
             if let p = work.problem { Text(p).foregroundStyle(.orange) }
             HStack {
                 Spacer()
-                Button("Cerrar", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 if !work.chosen.isEmpty {
                     Button("Bajar \(work.chosen.count) en audio") {
                         downloader.add(work.chosen.map(YouTubeLink.page).joined(separator: "\n"), mode: .audio)
-                        work.cancel(); work.rows = []; dismiss()
+                        work.cancel(); work.rows = []; model.screen = .download
                     }.keyboardShortcut(.defaultAction).disabled(work.searching)
                 }
             }
         }
-        .padding(20).frame(width: 620)
-        .background(FloatAbove())
+        .padding(.bottom, 14)
         .onDrop(of: [.fileURL], isTargeted: nil) { items in
             _ = items.first?.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in work.open(url) } } }
             return true
         }
     }
 
-    /// Abre esa canción en el YouTube de AlvidiPlay. Esta ventana sigue abierta encima.
-    private func listen(_ id: String) {
-        if let url = URL(string: YouTubeLink.song(id)) { model.openYouTube(url) }
+    /// Abre esa canción en el YouTube de AlvidiPlay, con una barra para bajarla o volver aquí.
+    private func listen(_ row: Binding<AppleMusicImport.Row>, _ id: String) {
+        guard let url = URL(string: YouTubeLink.song(id)) else { return }
+        model.openYouTube(url)
+        work.checking = .init(row: row.wrappedValue.id, video: id, name: [row.wrappedValue.song.name, row.wrappedValue.song.artist].filter { !$0.isEmpty }.joined(separator: " — "))
     }
 
-    /// Solo esa, en audio, a la cola de Descargar.
-    private func download(_ row: Binding<AppleMusicImport.Row>, _ id: String) {
-        downloader.add(YouTubeLink.page(id), mode: .audio)
-        row.wrappedValue.sent = true; row.wrappedValue.pick = nil
-    }
+    private func download(_ row: Binding<AppleMusicImport.Row>, _ id: String) { work.send(row.wrappedValue.id, id, to: downloader) }
 
     private var summary: String {
         let have = work.rows.filter(\.have).count
@@ -177,7 +185,7 @@ struct AppleMusicSheet: View {
 
     private struct RowView: View {
         @Binding var row: AppleMusicImport.Row
-        let listen: (String) -> Void
+        let listen: (Binding<AppleMusicImport.Row>, String) -> Void
         let download: (Binding<AppleMusicImport.Row>, String) -> Void
         var body: some View {
             HStack(spacing: 10) {
@@ -195,7 +203,7 @@ struct AppleMusicSheet: View {
                 Spacer()
                 status
                 if let id = row.pick ?? first, !row.have {
-                    Button { listen(id) } label: { Label("YouTube", systemImage: "play.rectangle") }
+                    Button { listen($row, id) } label: { Label("YouTube", systemImage: "play.rectangle") }
                         .help("Ábrela en YouTube para comprobar que es la buena")
                     if row.sent {
                         Label("En descargas", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
@@ -232,17 +240,28 @@ struct AppleMusicSheet: View {
     }
 }
 
-/// Que la ventana de Apple Music se quede encima de la principal (y se esconda al cambiar de programa).
-private struct FloatAbove: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { Probe() }
-    func updateNSView(_ view: NSView, context: Context) {}
-    private final class Probe: NSView {
-        override func viewDidMoveToWindow() {
-            // Solo en su propia ventana (las pruebas la pintan dentro de otra).
-            DispatchQueue.main.async { [weak self] in
-                guard let window = self?.window, window.identifier?.rawValue.hasPrefix("applemusic") == true || window.title == "Traer de Apple Music" else { return }
-                window.level = .floating; window.hidesOnDeactivate = true
+
+/// Encima del YouTube de la app, mientras se comprueba una canción de Apple Music.
+struct AppleMusicCheckBar: View {
+    @ObservedObject private var work = AppleMusicImport.shared
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var downloader: Downloader
+    var body: some View {
+        if let c = work.checking {
+            HStack(spacing: 10) {
+                Image(systemName: "music.note.house").foregroundStyle(.secondary)
+                Text("Comprobando «\(c.name)»").lineLimit(1)
+                Spacer()
+                if work.isSent(c.row) {
+                    Label("En descargas", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    Button { work.send(c.row, c.video, to: downloader) } label: { Label("Descargar esta", systemImage: "arrow.down.circle") }
+                        .buttonStyle(.borderedProminent)
+                }
+                Button { work.checking = nil; model.screen = .appleMusic } label: { Label("Volver a la lista", systemImage: "chevron.left") }
             }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(.primary.opacity(0.06))
         }
     }
 }

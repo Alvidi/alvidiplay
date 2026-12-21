@@ -148,6 +148,7 @@ struct BrowserScreen: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(WindowBar())
+            AppleMusicCheckBar()
             ZStack(alignment: .bottomTrailing) {
                 WebPage(web: browser.web)
                 if let problem = browser.problem {

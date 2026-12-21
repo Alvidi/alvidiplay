@@ -461,10 +461,14 @@ enum DragTest {
                          .init(song: songs[1], verdict: .sure(c("bbbbbbbbbbb", songs[1])), sent: true),
                          .init(song: songs[2], verdict: .doubtful([c("ccccccccccc", songs[2]), c("ddddddddddd", songs[2])])),
                          .init(song: songs[3], have: true)]
-            let apple = NSHostingView(rootView: AppleMusicSheet().environmentObject(model).environmentObject(model.library).environmentObject(model.downloader).environmentObject(model.tool))
-            apple.appearance = NSAppearance(named: .darkAqua); apple.wantsLayer = true; apple.layer?.backgroundColor = NSColor.darkGray.cgColor
-            apple.frame.size = apple.fittingSize
-            window.contentView?.addSubview(apple); await shoot("22-apple-music", apple); apple.removeFromSuperview()
+            work.fileName = "Biblioteca.xml"
+            model.screen = .appleMusic; await shoot("22-apple-music")
+            work.checking = .init(row: work.rows[0].id, video: "aaaaaaaaaaa", name: "Cha-La Head-Cha-La — Hironobu Kageyama")
+            let bar = NSHostingView(rootView: AppleMusicCheckBar().environmentObject(model).environmentObject(model.downloader).frame(width: 800))
+            bar.appearance = NSAppearance(named: .darkAqua); bar.wantsLayer = true; bar.layer?.backgroundColor = NSColor.darkGray.cgColor
+            bar.frame.size = bar.fittingSize
+            window.contentView?.addSubview(bar); await shoot("23-apple-music-youtube", bar); bar.removeFromSuperview()
+            work.checking = nil; work.fileName = ""
             work.export = nil; work.rows = []
             for n in ["OTS Covers", "Gimnasio por la mañana"] { model.library.addPlaylist(n, items: [song.id] + model.library.music.prefix(4).map(\.id)) }
             model.screen = .music; await shoot("15-listas")

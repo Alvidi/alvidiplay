@@ -7,7 +7,7 @@ import WebKit
 /// Todo lo que comparte la app.
 @MainActor
 final class AppModel: ObservableObject {
-    enum Screen: Hashable { case home, music, videos, playlist(UUID), smart(Taste.Smart), browse, download, options, repeats }
+    enum Screen: Hashable { case home, music, videos, playlist(UUID), smart(Taste.Smart), browse, download, appleMusic, options, repeats }
     enum Sheet: Identifiable {
         case edit(Track, TagEditor.Tags? = nil), newPlaylist([String]), rename(String, (String) -> Void)
         var id: String {
@@ -125,6 +125,7 @@ final class AppModel: ObservableObject {
     }
     func openYouTube(_ url: URL) {
         search = ""; nowPlayingOpen = false
+        AppleMusicImport.shared.checking = nil
         browser.open(url)
         screen = .browse
     }
@@ -349,17 +350,5 @@ struct AlvidiPlayApp: App {
                 Button("Buscar repetidas") { model.nowPlayingOpen = false; model.search = ""; model.screen = .repeats }
             }
         }
-
-        // Ventana pequeña aparte: la principal (con su lado izquierdo) sigue a la vista y se puede usar.
-        Window("Traer de Apple Music", id: "applemusic") {
-            AppleMusicSheet()
-                .environmentObject(model)
-                .environmentObject(model.library)
-                .environmentObject(model.downloader)
-                .environmentObject(model.tool)
-                .tint(Theme.blue)
-        }
-        .windowResizability(.contentSize)
-        .defaultPosition(.topTrailing)
     }
 }
