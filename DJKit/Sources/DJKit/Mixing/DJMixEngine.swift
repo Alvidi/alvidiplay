@@ -236,18 +236,13 @@ public final class DJMixEngine: ObservableObject {
     // MARK: Grafo
 
     private func connectChain(_ deck: Deck, format: AVAudioFormat?) {
-        engine.connect(deck.player, to: deck.timePitch, format: format)
-        engine.connect(deck.timePitch, to: deck.eq, format: format)
-        engine.connect(deck.eq, to: deck.delay, format: format)
-        engine.connect(deck.delay, to: deck.mixer, format: format)
+        DeckWiring.connectChain(engine, deck, format)
         deck.format = format
     }
 
     private func connectOutput(_ deck: Deck) {
         // El mixer del plato convierte del sample rate del archivo al del mezclador principal.
-        let mainFormat = engine.mainMixerNode.outputFormat(forBus: 0)
-        engine.connect(deck.mixer, to: engine.mainMixerNode,
-                       format: mainFormat.sampleRate > 0 ? mainFormat : nil)
+        DeckWiring.connectOutput(engine, deck)
     }
 
     private func ensureEngineRunning() -> Bool {
@@ -561,7 +556,25 @@ public final class DJMixEngine: ObservableObject {
         if style.beatCuts, MixMath.wantsCut(a, b), let drop = MixMath.dropPoint(b) {
             t.inStart = drop
             t.lengthBeats = 2
+            return t
         }
+        let effects = style.longMixes || style.filterIn || style.riser || style.echoOut
+        guard effects else { return t }
+        let beat = TransitionPlanner.mixBeatSeconds(a, b)
+        // Con efectos, la mezcla tiene que durar lo bastante para oírlos: 16 beats como poco (32 con mezclas largas).
+        let least = style.longMixes ? 32 : 16
+        if t.lengthBeats < least {
+            // Se adelanta el inicio para no comerse el final de la canción.
+            t.outStart -= Double(least - t.lengthBeats) * beat
+            t.lengthBeats = least
+        }
+        // Y tiene que pasar mientras la que sale aún suena: si la mezcla cae en el silencio o en el
+        // desvanecido propio del final de la canción, lo único que se oye es un fundido.
+        if let end = MixMath.audibleEnd(a) {
+            let over = t.outStart + Double(t.lengthBeats) * beat - end
+            if over > 0 { t.outStart -= (over / beat).rounded(.up) * beat }
+        }
+        t.outStart = max(0, t.outStart)
         return t
     }
 

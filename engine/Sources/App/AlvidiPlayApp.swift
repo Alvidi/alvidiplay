@@ -72,6 +72,8 @@ final class AppModel: ObservableObject {
         loudness = LoudnessStore(library: library)
         listening = Listening(library: library)
         repeats = Repeats(library: library)
+        // Las canciones nuevas se dejan analizadas para el DJ, en segundo plano (no en las pruebas).
+        if fixed == nil { DJPrep.start(library: library) }
         player.heard = { [listening] in listening.add($0) }
         equalizer = EqualizerStore(defaults: fixed == nil ? .standard : nil)
         equalizer.spectrum = { [loudness] in loudness.level($0)?.spectrum }

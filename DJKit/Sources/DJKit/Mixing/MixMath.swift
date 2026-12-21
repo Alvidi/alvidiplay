@@ -52,21 +52,37 @@ enum MixMath {
 
     /// Paso bajo del entrante: tapado al empezar (350 Hz) y abierto del todo al 70 % de la mezcla.
     static func filterInHz(_ progress: Double) -> Float? {
-        let end = 0.7
+        let end = 0.85
         guard progress < end else { return nil }
         let x = clamp01(progress / end)
-        return Float(350 * pow(18_000 / 350, x * x))   // se abre despacio y luego deprisa
+        return Float(250 * pow(18_000 / 250, x * x * x))   // se abre despacio y luego deprisa
     }
 
-    /// Paso alto del saliente: sube de 20 Hz a 900 Hz hasta la mitad de la mezcla y se queda.
+    /// Paso alto del saliente: sube de 20 Hz a 1200 Hz hasta el 70 % de la mezcla y se queda.
     static func riserHz(_ progress: Double) -> Float {
-        let x = clamp01(progress / 0.5)
-        return Float(20 * pow(900 / 20, x))
+        let x = clamp01(progress / 0.7)
+        return Float(20 * pow(1_200 / 20, x))
     }
 
-    /// Cuánto eco lleva el saliente: nada en la primera mitad, hasta un 45 % al final.
+    /// Cuánto eco lleva el saliente: empieza al 25 % de la mezcla y está a tope (60 %) al 60 %.
     static func echoWet(_ progress: Double) -> Float {
-        Float(45 * smoothstep((progress - 0.4) / 0.5))
+        Float(60 * smoothstep((progress - 0.25) / 0.35))
+    }
+
+    /// Hasta dónde suena de verdad una canción: el último segundo con energía de más de la mitad
+    /// de la habitual. Lo que viene después es silencio o el desvanecido del final.
+    static func audibleEnd(_ t: TrackAnalysis) -> TimeInterval? {
+        let c = t.energyCurve
+        guard c.count >= 10 else { return nil }
+        let median = c.sorted()[c.count / 2]
+        let threshold = max(0.15, 0.5 * median)
+        guard let last = c.lastIndex(where: { $0 >= threshold }) else { return nil }
+        return min(t.duration, Double(last + 1))
+    }
+
+    /// Volumen de la que sale con «eco al salir»: entera hasta el 45 %, y fuera del todo al 85 %.
+    static func echoOutGain(_ progress: Double) -> Double {
+        cos(smoothstep((progress - 0.45) / 0.4) * .pi / 2)
     }
 
     /// Eco a tres corcheas (un beat y medio de corchea: el «dotted eighth» de los DJ), o 0,3 s sin BPM.
@@ -197,7 +213,12 @@ enum MixMath {
         } else {
             mix = 0
         }
-        let g = equalPower(mix)
+        var g = equalPower(mix)
+        // Con «tapada al entrar», la que entra se oye antes (filtrada) para que el efecto se note.
+        if p.filterIn { g.in = equalPower(min(1, mix * 1.6)).in }
+        // Con «eco al salir», la que sale sigue fuerte mientras el eco crece y se corta de golpe al final:
+        // lo que queda sonando es la cola del eco, como hace un DJ.
+        if p.echo { g.out = echoOutGain(mix) }
         var outLow: Float = 0
         var inLow: Float = 0
         if p.bassSwap {

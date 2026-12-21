@@ -59,7 +59,7 @@ final class DJMode: ObservableObject {
         start(r.name, tracks: r.tracks, player: r.player, style: style)
     }
 
-    static var cacheFolder: URL {
+    nonisolated static var cacheFolder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("AlvidiPlay/DJCache", isDirectory: true)
@@ -355,6 +355,9 @@ struct DJSetupHost: View {
 struct DJSetupSheet: View {
     let request: DJMode.Request
     @State private var style = DJMode.lastStyle
+    // Los mismos ajustes que usa el reproductor normal al pasar de una canción a otra.
+    @AppStorage("fundido") private var fadeOn = false
+    @AppStorage("segundosFundido") private var fadeLength = 6.0
     @Environment(\.dismiss) private var dismiss
 
     private static let moods: [(DJStyle.Mood, String, String, String)] = [
@@ -401,6 +404,20 @@ struct DJSetupSheet: View {
                 Toggle("Cortes al ritmo: entrar de golpe en lo fuerte", isOn: $style.beatCuts)
             }
             .toggleStyle(.checkbox)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Fundido entre canciones").font(.headline)
+                    Spacer()
+                    if fadeOn {
+                        Slider(value: $fadeLength, in: 1...12, step: 1) { Text("Duración del fundido") }.labelsHidden().frame(width: 130)
+                        Text("\(Int(fadeLength)) s").monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                    }
+                    Toggle("Fundido entre canciones", isOn: $fadeOn).toggleStyle(.switch).labelsHidden()
+                }
+                Text(fadeOn ? "Sin el DJ, la que acaba se va apagando mientras entra la siguiente."
+                            : "Sin el DJ, cada canción termina antes de que empiece la otra.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -410,5 +427,41 @@ struct DJSetupSheet: View {
         }
         .padding(24)
         .frame(width: 540)
+    }
+}
+
+/// Deja analizadas para el DJ las canciones nuevas, poco a poco y sin molestar: así el modo DJ
+/// arranca al momento con cualquier canción que entre en la biblioteca. Empieza un rato después
+/// de abrir la app, va de una en una con la prioridad más baja y lo ya analizado no se repite.
+@MainActor
+final class DJPrep {
+    private static var current: DJPrep?
+    private let library: Library
+    private var watching: AnyCancellable?
+    private var task: Task<Void, Never>?
+    private nonisolated static let wait: UInt64 = 20_000_000_000   // 20 s tras abrir o tras un cambio
+
+    static func start(library: Library) { current = DJPrep(library: library) }
+
+    private init(library: Library) {
+        self.library = library
+        watching = library.$tracks.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] tracks in
+            MainActor.assumeIsolated { self?.prepare(tracks) }
+        }
+    }
+
+    private func prepare(_ tracks: [Track]) {
+        task?.cancel()
+        let urls = tracks.filter { $0.kind == .music && $0.source == .local }.map(\.url)
+        guard !urls.isEmpty else { return }
+        task = Task.detached(priority: .background) {
+            try? await Task.sleep(nanoseconds: Self.wait)
+            try? FileManager.default.createDirectory(at: DJMode.cacheFolder, withIntermediateDirectories: true)
+            let analyzer = TrackAnalyzer(cacheDirectory: DJMode.cacheFolder)
+            for url in urls {
+                if Task.isCancelled { return }
+                _ = try? await analyzer.analyze(url)   // si ya está en la caché, solo la lee
+            }
+        }
     }
 }

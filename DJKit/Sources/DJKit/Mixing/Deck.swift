@@ -51,8 +51,8 @@ final class Deck: @unchecked Sendable {
         timePitch.pitch = 0
         mixer.outputVolume = 0
         delay.wetDryMix = 0
-        delay.feedback = 40
-        delay.lowPassCutoff = 5_000
+        delay.feedback = 50
+        delay.lowPassCutoff = 6_000
         delay.bypass = true
     }
 
@@ -231,5 +231,21 @@ final class MixAutomator: @unchecked Sendable {
 
         tickCount += 1
         if tickCount % Self.reportEvery == 0 { handler?(report) }
+    }
+}
+
+/// Cómo se enchufa un plato. El eco va después del volumen del plato: así, cuando la que sale
+/// baja, su eco sigue sonando unos segundos y se oye de verdad.
+enum DeckWiring {
+    static func connectChain(_ engine: AVAudioEngine, _ d: Deck, _ format: AVAudioFormat?) {
+        engine.connect(d.player, to: d.timePitch, format: format)
+        engine.connect(d.timePitch, to: d.eq, format: format)
+        engine.connect(d.eq, to: d.mixer, format: format)
+    }
+    static func connectOutput(_ engine: AVAudioEngine, _ d: Deck) {
+        let main = engine.mainMixerNode.outputFormat(forBus: 0)
+        let f = main.sampleRate > 0 ? main : nil
+        engine.connect(d.mixer, to: d.delay, format: f)
+        engine.connect(d.delay, to: engine.mainMixerNode, format: f)
     }
 }
