@@ -157,6 +157,8 @@ final class AppModel: ObservableObject {
         return true
     }
     var canGoBack: Bool { !search.isEmpty || (screen == .browse && browser.canGoBack) || past.contains { exists($0) && $0 != place } }
+    /// Dónde se estaba justo antes.
+    var previousScreen: Screen? { past.last?.screen }
     var canGoForward: Bool { future.contains { exists($0) && $0 != place } }
 
     func back() {
@@ -345,7 +347,7 @@ struct AlvidiPlayApp: App {
             CommandGroup(after: .textEditing) { Button("Buscar") { model.findPressed += 1 }.keyboardShortcut("f") }
             CommandGroup(replacing: .newItem) {
                 Button("Lista nueva…") { model.sheet = .newPlaylist([]) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("Descargar de YouTube…") { model.nowPlayingOpen = false; model.screen = .download }.keyboardShortcut("n")
+                Button("Descargar de YouTube…") { model.nowPlayingOpen = false; model.search = ""; model.screen = .download }.keyboardShortcut("n")
                 Button("Cambiar la carpeta…") { model.chooseFolder() }
                 Divider()
                 Button("Exportar listado…") { model.exportListing() }

@@ -7,10 +7,12 @@ enum Fmt {
         let m = Int(s / 60)
         return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
     }
-    static func day(_ d: Date, year: Bool = false) -> String {
-        let f = DateFormatter()
-        f.calendar = Taste.calendar; f.locale = Locale(identifier: "es_ES"); f.timeZone = Taste.calendar.timeZone
-        f.dateFormat = year ? "d 'de' MMMM 'de' y" : "d 'de' MMMM"
+    /// Sin `year`, el año solo se escribe si no es el de ahora: «el 3 de marzo» de otro año confunde.
+    static func day(_ d: Date, year: Bool? = nil) -> String {
+        let cal = Taste.calendar, f = DateFormatter()
+        f.calendar = cal; f.locale = Locale(identifier: "es_ES"); f.timeZone = cal.timeZone
+        let withYear = year ?? (cal.component(.year, from: d) != cal.component(.year, from: Date()))
+        f.dateFormat = withYear ? "d 'de' MMMM 'de' y" : "d 'de' MMMM"
         return f.string(from: d)
     }
     /// «los lunes», «los sábados».
@@ -133,17 +135,18 @@ struct StatsScreen: View {
     @State private var width: CGFloat = 1040
 
     var body: some View {
+        let shown = Self.year(year, listening.plays)
         VStack(alignment: .leading, spacing: 10) {
-            header
+            header(shown)
             ScrollView {
                 Group {
                     switch page {
-                    case .all: Overview(period: period, year: year)
-                    case .songs: SongsPage(period: period, year: year)
-                    case .artists: ArtistsPage(period: period, year: year)
-                    case .time: TimePage(period: period, year: year)
-                    case .when: WhenPage(period: period, year: year)
-                    case .discoveries: DiscoveriesPage(period: period, year: year)
+                    case .all: Overview(period: period, year: shown)
+                    case .songs: SongsPage(period: period, year: shown)
+                    case .artists: ArtistsPage(period: period, year: shown)
+                    case .time: TimePage(period: period, year: shown)
+                    case .when: WhenPage(period: period, year: shown)
+                    case .discoveries: DiscoveriesPage(period: period, year: shown)
                     case .winners: WinnersPage()
                     case .year(let y): YearPage(year: y)
                     }
@@ -155,9 +158,19 @@ struct StatsScreen: View {
         }
     }
 
-    private var header: some View {
+    /// El año guardado puede no tener escuchas (otra carpeta): entonces, el más nuevo que sí tiene.
+    static func year(_ saved: Int, _ plays: [String: Listening.Plays]) -> Int {
+        let all = Taste.years(plays)
+        return all.contains(saved) ? saved : all[0]
+    }
+
+    private func header(_ shown: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { model.screen = page == .all ? .home : .stats(.all) } label: {
+            Button {
+                // Volver de verdad (no apilar otra visita): así ⌘[ no rebota entre las dos pantallas.
+                let to: AppModel.Screen = page == .all ? .home : .stats(.all)
+                if model.previousScreen == to { model.back() } else { model.screen = to }
+            } label: {
                 Label(page == .all ? "Inicio" : "Tus estadísticas", systemImage: "chevron.left")
                     .font(.callout.weight(.semibold)).foregroundStyle(Theme.sky)
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -168,13 +181,13 @@ struct StatsScreen: View {
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 34, weight: .heavy)).lineLimit(1)
-                    Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle(shown)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 if usesPeriod {
                     VStack(alignment: .trailing, spacing: 6) {
                         Chips(items: Taste.Period.allCases, selection: $period) { $0.rawValue }
-                        if period == .year { Chips(items: Taste.years(listening.plays), selection: $year) { String($0) } }
+                        if period == .year { Chips(items: Taste.years(listening.plays), selection: Binding(get: { shown }, set: { year = $0 })) { String($0) } }
                     }
                 }
             }
@@ -198,7 +211,7 @@ struct StatsScreen: View {
         case .year(let y): "Tu \(String(y))"
         }
     }
-    private var subtitle: String {
+    private func subtitle(_ year: Int) -> String {
         switch page {
         case .all:
             let ever = Taste.stats(library.tracks, listening.plays, .ever)
@@ -535,7 +548,7 @@ private struct Overview: View {
                 numbers(s, ever, artists, now, columns: [GridItem(.adaptive(minimum: 200), spacing: 14)])
             }
             if s.plays == 0 {
-                Text("\(StatsData.when(period, year)) aún no has escuchado nada.").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 80)
+                Text(period == .ever ? "Aún no has escuchado nada." : "\(StatsData.when(period, year)) aún no has escuchado nada.").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 80)
             } else if w >= 1900 {
                 // Con mucho ancho, una tercera columna: los minutos de música del periodo.
                 HStack(alignment: .top, spacing: 14) { songs(top); artistsPanel(artists); minutes }.fixedSize(horizontal: false, vertical: true)
@@ -746,7 +759,7 @@ private struct WhenPage: View {
         if let part = s.part { StatCard(symbol: "sun.horizon.fill", label: "Cuándo escuchas", value: part.rawValue, note: "La parte del día con más música", color: StatColor.when) }
     }
     @ViewBuilder private func day(_ s: Taste.Stats) -> some View {
-        if let day = s.weekday { StatCard(symbol: "calendar", label: "Tu día", value: Fmt.weekdays(day).capitalized, note: "El día de la semana con más escuchas", color: StatColor.plays) }
+        if let day = s.weekday { StatCard(symbol: "calendar", label: "Tu día", value: Fmt.weekdays(day).prefix(1).uppercased() + Fmt.weekdays(day).dropFirst(), note: "El día de la semana con más escuchas", color: StatColor.plays) }
     }
     private func hours(_ bars: [StatBar]) -> some View {
         Panel(title: "A qué hora", symbol: "clock.fill", color: StatColor.when) { BarsChart(bars: bars, color: StatColor.when, unit: "Escuchas") }

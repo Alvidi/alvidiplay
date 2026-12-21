@@ -267,7 +267,8 @@ final class Library: ObservableObject {
     @discardableResult
     func add(_ ids: [String], to playlist: UUID) -> [String] {
         let there = Set(playlists.first { $0.id == playlist }?.items ?? [])
-        let new = ids.filter { !there.contains($0) }
+        var seen = there
+        let new = ids.filter { seen.insert($0).inserted }
         if !new.isEmpty { update(playlist) { $0.items += new } }
         return ids.filter(there.contains)
     }

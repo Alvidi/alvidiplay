@@ -8,7 +8,7 @@ final class AppleMusicImport: ObservableObject {
     /// Uno para toda la app: al cerrar la ventana para escuchar una, lo encontrado sigue ahí.
     static let shared = AppleMusicImport()
     struct Row: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let song: AppleMusic.Song
         var have = false, verdict: AppleMusic.Verdict?
         /// «Parece que ya la tienes»: la que se le parece.
@@ -33,17 +33,21 @@ final class AppleMusicImport: ObservableObject {
     }
 
     func open(_ url: URL) {
-        do { export = try AppleMusic.read(try Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent); fileName = url.lastPathComponent; source = -1; rows = []; problem = nil }
+        // Lo que se estuviera buscando del archivo anterior se para.
+        do { export = try AppleMusic.read(try Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent); stop = true; fileName = url.lastPathComponent; source = -1; rows = []; problem = nil }
         catch { problem = error.localizedDescription }
     }
 
     func search(library: Library, tool: URL) async {
         var seen = Set<AppleMusic.Song>()
         let music = library.music, videos = Set(library.tracks.compactMap(\.youtube))
+        // Al buscar otra vez, las ya mandadas a Descargar siguen marcadas (y con el mismo id, por si se está mirando en YouTube).
+        let before = Dictionary(rows.map { ($0.song, $0) }, uniquingKeysWith: { a, _ in a })
         rows = songs.filter { seen.insert($0).inserted }.map { song in
             let have = AppleMusic.have(song, in: music)
             // Sin aviso de «parece que ya la tienes»: las repetidas ya se juntan solas en «Repetidas».
             var row = Row(song: song, have: have)
+            if let old = before[song] { row.id = old.id; row.sent = old.sent; row.pick = old.pick }
             // Lo ya buscado antes (si se paró a medias) no se vuelve a buscar.
             if !have, let v = found[song] { apply(v, to: &row, videos: videos) }
             return row
@@ -90,7 +94,7 @@ final class AppleMusicImport: ObservableObject {
     /// Solo esa, en audio, a la cola de Descargar.
     func send(_ row: UUID, _ video: String, to downloader: Downloader) {
         downloader.add(YouTubeLink.page(video), mode: .audio)
-        if let i = rows.firstIndex(where: { $0.id == row }) { rows[i].sent = true; rows[i].pick = nil }
+        if let i = rows.firstIndex(where: { $0.id == row }) { rows[i].sent = true }
     }
     func isSent(_ row: UUID) -> Bool { rows.first { $0.id == row }?.sent ?? false }
 

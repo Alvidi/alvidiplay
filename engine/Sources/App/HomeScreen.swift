@@ -14,6 +14,7 @@ struct HomeScreen: View {
         let new = library.tracks.sorted { $0.added > $1.added }
         let ideas = Taste.ideas(library.tracks, listening.plays, turn: turn)
         let mix = Taste.weekMix(library.tracks, listening.plays)
+        let year = StatsScreen.year(self.year, listening.plays)
         let top = Taste.top(library.tracks, listening.plays, period, year: year)
         let summary = Taste.summary(library.tracks, listening.plays, library.playlists, period, year: year)
         // El ancho del contenido: en una pantalla panorámica cada bloque se reparte mejor.
@@ -37,7 +38,7 @@ struct HomeScreen: View {
                                 HStack {
                                     Text("Tu top").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                                     Spacer()
-                                    if period == .year { Chips(items: Taste.years(listening.plays), selection: $year) { String($0) } }
+                                    if period == .year { Chips(items: Taste.years(listening.plays), selection: Binding(get: { year }, set: { self.year = $0 })) { String($0) } }
                                     Chips(items: Taste.Period.allCases, selection: $period) { $0.rawValue }
                                 }
                                 TopList(rows: top, summary: summary, period: period, year: year, wide: wide)
@@ -284,7 +285,7 @@ private struct TopList: View {
     private var list: some View {
             VStack(spacing: 0) {
                 if rows.isEmpty {
-                    Text(period == .week ? "Esta semana aún no has escuchado nada." : period == .month ? "Este mes aún no has escuchado nada." : "En \(String(year)) no escuchaste nada.")
+                    Text(period == .week ? "Esta semana aún no has escuchado nada." : period == .month ? "Este mes aún no has escuchado nada." : period == .ever ? "Aún no has escuchado ninguna canción." : "En \(String(year)) no escuchaste nada.")
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in

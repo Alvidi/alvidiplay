@@ -13,12 +13,16 @@ struct RepeatsScreen: View {
                 EmptyState(symbol: "checkmark.circle", title: "No hay repetidas",
                            text: "Ninguna canción se parece a otra en nombre, artista y duración, ni salen del mismo vídeo de YouTube.")
             } else {
-                ScrollView {
-                    // Una columna en un portátil; en pantallas anchas, varias, para no estirar cada tarjeta de lado a lado.
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 760), spacing: 14, alignment: .top)], spacing: 14) {
-                        ForEach(groups) { RepeatCard(group: $0, repeats: repeats) }
+                // Una columna en un portátil; en pantallas anchas, varias, para no estirar cada tarjeta de lado a lado.
+                // Se cuentan a mano: con «adaptive» de 760, en una ventana estrecha la tarjeta no cabía y se salía por los lados.
+                GeometryReader { g in
+                    let n = max(1, Int((g.size.width - 40 + 14) / (760 + 14)))
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: n), spacing: 14) {
+                            ForEach(groups) { RepeatCard(group: $0, repeats: repeats) }
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 8)
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 8)
                 }
             }
         }

@@ -298,8 +298,10 @@ struct TrackList: View {
         }
         // En una lista, la tecla de borrar las saca de ella sin tocar los archivos. En la biblioteca los borra, preguntando antes.
         .onDeleteCommand(perform: selection.isEmpty ? nil : {
-            if playlist == nil { model.trashing = tracks.filter { selection.contains($0.id) } }
-            if let playlist { library.update(playlist) { $0.items.removeAll(where: selection.contains) } }
+            // Solo las que se ven: una seleccionada que el buscador esconde no se toca.
+            let shown = Set(tracks.map(\.id)).intersection(selection)
+            if playlist == nil { model.trashing = tracks.filter { shown.contains($0.id) } }
+            if let playlist { library.update(playlist) { $0.items.removeAll(where: shown.contains) } }
         })
         }
     }

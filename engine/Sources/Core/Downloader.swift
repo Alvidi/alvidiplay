@@ -269,7 +269,8 @@ final class Downloader: ObservableObject {
     }
 
     private func perform(_ job: DownloadJob) async {
-        guard let target = library.folder(for: job.mode.kind) else { return }
+        // Cancelada justo después de salir de la cola: no se arranca.
+        guard let target = library.folder(for: job.mode.kind), !isCancelled(job.id) else { return }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("AlvidiPlay-\(job.id.uuidString)")
         defer { try? FileManager.default.removeItem(at: temp) }
         defer { saveHistory() }

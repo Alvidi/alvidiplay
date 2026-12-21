@@ -23,7 +23,7 @@ struct RootView: View {
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .edit(let track, let idea): EditSheet(track: track, idea: idea)
-            case .newPlaylist(let ids): NameSheet(heading: "Lista nueva", button: "Crear", name: "") { model.screen = .playlist(library.addPlaylist($0, items: ids)) }
+            case .newPlaylist(let ids): NameSheet(heading: "Lista nueva", button: "Crear", name: "") { model.search = ""; model.screen = .playlist(library.addPlaylist($0, items: ids)) }
             case .rename(let name, let done): NameSheet(heading: "Cambiar nombre", button: "Guardar", name: name, done: done)
             }
         }
@@ -146,6 +146,7 @@ struct Sidebar: View {
             .padding(.bottom, 12)
             // ⌘F va al buscador de la pantalla; donde no hay, a este.
             .onChange(of: model.findPressed) { _, _ in
+                if case .stats = model.screen { searching = true; return }
                 if !model.search.isEmpty || [.home, .browse, .download, .appleMusic, .options, .repeats].contains(model.screen) { searching = true }
             }
 
