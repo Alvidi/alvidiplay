@@ -209,7 +209,7 @@ struct OptionsScreen: View {
                     }
                     Toggle("Fundido entre canciones", isOn: $fadeOn).toggleStyle(.switch).labelsHidden()
                 }
-                box("Agentes", "sparkles", agentNote ?? "Deja que Claude ordene tu música: grupos, listas y descargas. Nunca borra sin preguntarte aquí.") {
+                box("Agentes", "sparkles", agentNote ?? "Deja que Claude ordene tu música: nombres, listas y descargas. Nunca borra sin preguntarte aquí.") {
                     if agentsOn {
                         Button("Copiar para Claude Code") {
                             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(AgentSetup.command, forType: .string)

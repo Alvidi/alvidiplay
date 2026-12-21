@@ -253,7 +253,7 @@ enum SelfTest {
         player.replace(one.id, with: a)
         let b = try await library.edit(two, tags: .init(title: "Clip", artist: "Grupo", album: "Disco"), art: .replace(picture))
         let c = try await library.edit(three, tags: .init(title: "Onda", artist: "Grupo", album: "Disco"))
-        check([a, b, c].map(\.id) == ["Música/Canción - AC-DC - Disco.m4a", "Vídeo/Clip - Grupo - Disco (sin sonido).mp4", "Música/Onda - Grupo - Disco.wav"], "el archivo cambia de nombre \([a, b, c].map(\.id))")
+        check([a, b, c].map(\.id) == ["Música/Canción - AC-DC.m4a", "Vídeo/Clip - Grupo (sin sonido).mp4", "Música/Onda - Grupo.wav"], "el archivo cambia de nombre \([a, b, c].map(\.id))")
         check(!fm.fileExists(atPath: one.url.path) && !fm.fileExists(atPath: two.url.path), "no deja el archivo viejo")
         let t = player.clock.time
         check(await wait(4) { player.clock.time > t + 0.3 || player.clock.time >= 1.9 || !player.playing }, "sigue sonando mientras se edita")
@@ -292,20 +292,20 @@ enum SelfTest {
         check(left.isEmpty, "no deja restos \(left)")
     }
 
-    /// Una biblioteca con los nombres de antes («Grupo - Canción») pasa a los de ahora sin perder listas ni fechas.
+    /// Una biblioteca con los nombres de antes («Artista - Canción» o con el grupo al final) pasa a los de ahora sin perder listas ni fechas.
     private static func oldNames(_ now: Library, _ list: UUID) async throws {
         let fm = FileManager.default
         let old = now.root!.deletingLastPathComponent().appendingPathComponent("Antigua")
         try fm.copyItem(at: now.root!, to: old)
         let data = old.appendingPathComponent(".alvidiplay/biblioteca.json")
         var text = try String(contentsOf: data, encoding: .utf8)
-        for (new, before) in [("Canción - AC-DC.m4a", "AC-DC - Canción.m4a"), ("Onda - Grupo - Disco.wav", "Grupo - Onda.wav")] {
+        for (new, before) in [("Canción - AC-DC.m4a", "AC-DC - Canción.m4a"), ("Onda - Grupo.wav", "Onda - Grupo - Disco.wav")] {
             try fm.moveItem(at: old.appendingPathComponent("Música/" + new), to: old.appendingPathComponent("Música/" + before))
             text = text.replacingOccurrences(of: new, with: before)
         }
         // Este lo puso el usuario a su manera.
-        try fm.moveItem(at: old.appendingPathComponent("Vídeo/Clip - Grupo - Disco (sin sonido).mp4"), to: old.appendingPathComponent("Vídeo/el mío.mp4"))
-        text = text.replacingOccurrences(of: "Clip - Grupo - Disco (sin sonido).mp4", with: "el mío.mp4")
+        try fm.moveItem(at: old.appendingPathComponent("Vídeo/Clip - Grupo (sin sonido).mp4"), to: old.appendingPathComponent("Vídeo/el mío.mp4"))
+        text = text.replacingOccurrences(of: "Clip - Grupo (sin sonido).mp4", with: "el mío.mp4")
         try text.write(to: data, atomically: true, encoding: .utf8)
         let untouched = Library(fixedRoot: old)
         check(await wait(15, until: { untouched.tracks.count == 3 }) && untouched.tracks.contains { $0.id == "Música/AC-DC - Canción.m4a" }, "sin permiso no cambia ningún nombre")
@@ -313,7 +313,7 @@ enum SelfTest {
         let library = Library(fixedRoot: old)
         check(await wait { library.tracks.count == 3 }, "lee la biblioteca antigua")
         let items = library.playlists.first { $0.id == list }?.items ?? []
-        check(items == ["Música/Canción - AC-DC.m4a", "Vídeo/el mío.mp4", "Música/Onda - Grupo - Disco.wav"] && library.tracks.map(\.id).sorted() == items.sorted(), "pone los nombres de ahora \(items)")
+        check(items == ["Música/Canción - AC-DC.m4a", "Vídeo/el mío.mp4", "Música/Onda - Grupo.wav"] && library.tracks.map(\.id).sorted() == items.sorted(), "pone los nombres de ahora \(items)")
         check(library.tracks.first { $0.title == "Onda" }?.album == "Disco" && library.tracks.allSatisfy { t in now.tracks.contains { $0.title == t.title && $0.added == t.added } }, "conserva datos y fechas")
     }
 
@@ -533,7 +533,8 @@ enum SelfTest {
         check(AppleMusic.judge(lp, [tribute]) != .sure(tribute), "Música: un tributo nunca se marca solo")
         check(AppleMusic.judge(lp, [AppleMusic.Candidate(id: "e", title: "Faint (Live)", artist: "Linkin Park", seconds: 170)]) != .sure(real), "Música: el directo tampoco")
         check(AppleMusic.judge(lp, [AppleMusic.Candidate(id: "f", title: "Faint", artist: "Linkin Park", seconds: 200)]).isSure == false, "Música: si dura distinto, que lo mire él")
-        check(AppleMusic.judge(time, [AppleMusic.Candidate(id: "b", title: "Nada que ver", artist: "Otro", seconds: 30)]) == .missing, "Música: si no hay nada parecido, lo dice")
+        let far = AppleMusic.Candidate(id: "b", title: "Nada que ver", artist: "Otro", seconds: 30)
+        check(AppleMusic.judge(time, [far]) == .doubtful([far]) && AppleMusic.judge(time, []) == .missing, "Música: sin la oficial propone lo más parecido, sin marcar")
         check(AppleMusic.searchPage(e.songs[2]).absoluteString == "https://music.youtube.com/search?q=Se%C3%B1or%20%C3%91and%C3%BA%20Canci%C3%B3n%20de%20%C3%81lvaro#songs", "Música: busca por artista y nombre")
     }
 

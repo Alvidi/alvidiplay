@@ -181,7 +181,6 @@ struct LibraryScreen: View {
             ScreenHeader(title: name, subtitle: all.isEmpty ? nil : countText(list)) {
                 FilterField(prompt: "Buscar en \(name)", text: $filter)
             }
-            GroupBar()
             if all.isEmpty {
                 EmptyState(symbol: kind == .music ? "music.note.list" : "film.stack",
                            title: kind == .music ? "Aún no hay música" : "Aún no hay vídeos",
@@ -342,8 +341,6 @@ private struct TrackRow: View {
                 Text(track.title).fontWeight(on ? .bold : .medium).foregroundStyle(on ? AnyShapeStyle(Theme.sky) : AnyShapeStyle(.primary)).lineLimit(1)
                 HStack(spacing: 5) {
                     if !track.artist.isEmpty { Text(track.artist) }
-                    if !track.artist.isEmpty, !track.album.isEmpty { Text("·") }
-                    if !track.album.isEmpty { GroupLink(track: track) }
                 }
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -507,9 +504,6 @@ struct TrackMenu: View {
             let ids = tracks.map(\.id)
             if tracks.count == 1 {
                 Button("Editar…") { model.sheet = .edit(tracks[0]) }
-                if !tracks[0].album.isEmpty { Button("Ver el grupo «\(tracks[0].album)»") { model.show(group: tracks[0].album, like: tracks[0]) }
-                    Button("Cambiar nombre del grupo…") { let old = tracks[0].album; model.sheet = .rename(old) { new in Task { await model.rename(group: old, to: new) } } }
-                }
             }
             Button("Reproducir a continuación") { tracks.reversed().forEach { player.playNext($0) } }
             Divider()
@@ -565,7 +559,6 @@ struct PlaylistScreen: View {
                         PlaylistMenu(playlist: playlist)
                     } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Más")
                 }
-                GroupBar()
                 if all.isEmpty {
                     EmptyState(symbol: "music.note.list", title: "Lista vacía",
                                text: "Ve a Música o a Vídeos y arrastra lo que quieras hasta el nombre de la lista, a la izquierda.")

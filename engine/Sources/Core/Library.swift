@@ -204,10 +204,12 @@ final class Library: ObservableObject {
     private func renameOld(_ tracks: [Track]) -> Bool {
         guard let asked = dataFile("nombres-al-abrir"), FileManager.default.fileExists(atPath: asked.path) else { return false }
         var any = false
-        for track in tracks where !track.artist.isEmpty {
+        for track in tracks where !track.artist.isEmpty || !track.album.isEmpty {
             let old = track.url.deletingPathExtension().lastPathComponent
             let new = TagEditor.fileName(track.tags, old: old)
-            guard new != old, old == TagEditor.oldFileName(track.tags, old: old) || old == TagEditor.fileName(.init(title: track.title, artist: "", album: ""), old: old) else { continue }
+            let ours = [TagEditor.oldFileName(track.tags, old: old), TagEditor.groupFileName(track.tags, old: old), TagEditor.fileName(.init(title: track.title, artist: "", album: ""), old: old)]
+            // Si ya hay otra que se llamaría igual, se queda como está: nada de «(2)» por quitar el grupo.
+            guard new != old, ours.contains(old), !FileManager.default.fileExists(atPath: track.url.deletingLastPathComponent().appendingPathComponent(new + "." + track.url.pathExtension).path) else { continue }
             let target = MediaFinisher.freeURL(folder: track.url.deletingLastPathComponent(), name: new, ext: track.url.pathExtension)
             guard (try? FileManager.default.moveItem(at: track.url, to: target)) != nil else { continue }
             moved(track.id, to: track.id.split(separator: "/").dropLast().joined(separator: "/") + "/" + target.lastPathComponent)

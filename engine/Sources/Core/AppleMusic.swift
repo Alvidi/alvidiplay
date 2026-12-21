@@ -107,8 +107,9 @@ enum AppleMusic {
         if let best = found.first(where: { exact(s, $0) }) { return .sure(best) }
         // Lo demás nunca se marca solo: se enseña para que lo decida él.
         let ranked = found.map { ($0, score(s, $0) - (imitation(s, $0) ? 0.3 : 0)) }.sorted { $0.1 > $1.1 }
-        guard let top = ranked.first, top.1 >= 0.45 else { return .missing }
-        return .doubtful(ranked.filter { $0.1 >= 0.45 }.prefix(3).map(\.0))
+        // Sin la oficial, lo más parecido que haya, para que él escuche y decida. Solo «no encontrada» si no sale nada.
+        guard !ranked.isEmpty else { return .missing }
+        return .doubtful(ranked.prefix(3).map(\.0))
     }
 
     /// ¿Ya está en la biblioteca? Por nombre y artista, sin fijarse en mayúsculas ni signos.

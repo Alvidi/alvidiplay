@@ -106,7 +106,9 @@ final class Downloader: ObservableObject {
         let byID = Dictionary(library.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return waiting.compactMap { job in
             guard let track = byID[job.file!] else { return nil }
-            let tags = Guess.tags(job.source!, among: library.tracks.filter { $0.id != track.id })
+            var tags = Guess.tags(job.source!, among: library.tracks.filter { $0.id != track.id })
+            // El grupo ya no se usa: se queda lo que traiga el archivo.
+            tags.album = track.album
             // También las que ya vienen bien de YouTube Music: así se repasan todas las bajadas.
             return Proposal(job: job.id, track: track, tags: tags)
         }

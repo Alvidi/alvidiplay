@@ -5,12 +5,12 @@ import AppKit
 enum MCPServer {
     static let guide = """
     AlvidiPlay es el reproductor de música y vídeo del usuario, en su Mac. Los archivos son suyos y locales. Cada canción tiene:
-    - Canción (`title`), Artista (`artist`) y Grupo (`group`). OJO: «Grupo» no es la banda, es una etiqueta con el MUNDO al que pertenece: Dragon Ball, Dragon Ball GT, Arcane, Digimon… La banda o el compositor van en `artist`.
+    - Canción (`title`) y Artista (`artist`). La app ya no usa grupos.
     - `youtube`: el identificador del vídeo del que salió (youtube.com/watch?v=…), si se sabe.
-    - Al cambiar cualquiera, AlvidiPlay cambia también el archivo, por dentro y su nombre: «Canción - Artista - Grupo».
+    - Al cambiar cualquiera, AlvidiPlay cambia también el archivo, por dentro y su nombre: «Canción - Artista».
     Cómo trabajar:
-    - Empieza por `library_overview` (grupos y listas que ya hay) y `search_tracks` (con `missing: "group"` salen las que no tienen grupo).
-    - Reutiliza los grupos que existen, con su misma escritura. No inventes variantes.
+    - Empieza por `library_overview` (listas que ya hay) y `search_tracks` (con `missing: "artist"` salen las que no tienen artista).
+    - Reutiliza la escritura de los artistas que ya existen. No inventes variantes.
     - `edit_tracks` admite muchas canciones de una vez. El id de una canción ES su archivo: al cambiarle el nombre, cambia. Usa el nuevo, que sale en la respuesta.
     - Si vas a cambiar muchas y el usuario no te ha dicho exactamente cómo, enséñale antes lo que piensas poner.
     - Nada se borra desde aquí: `ask_delete` abre la pregunta en la app y decide el usuario.
@@ -26,19 +26,17 @@ enum MCPServer {
     private static func list(_ d: String) -> [String: Any] { ["type": "array", "items": ["type": "string"], "description": d] }
 
     static var tools: [[String: Any]] { [
-        tool("library_overview", "Resumen: cuántas canciones y vídeos hay, los grupos, las listas y cuántas están sin grupo o sin artista. Empieza por aquí.", reads: true),
+        tool("library_overview", "Resumen: cuántas canciones y vídeos hay, las listas y cuántas están sin artista. Empieza por aquí.", reads: true),
         tool("search_tracks", "Busca canciones y vídeos. Sin filtros, los enseña todos. Devuelve una tabla con el id de cada uno.", [
-            "text": text("cualquier trozo del título, artista, grupo o archivo; perdona erratas"),
-            "group": text("solo los de ese grupo y los de su mundo (Dragon Ball incluye Dragon Ball GT)"),
+            "text": text("cualquier trozo del título, artista o archivo; perdona erratas"),
             "playlist": text("solo los de esa lista, en su orden"),
             "kind": ["type": "string", "enum": ["music", "video"]],
-            "missing": ["type": "string", "enum": ["group", "artist"], "description": "solo los que no tienen ese dato"],
+            "missing": ["type": "string", "enum": ["artist"], "description": "solo los que no tienen ese dato"],
             "limit": ["type": "integer", "description": "cuántos como mucho (100)"], "offset": ["type": "integer", "description": "desde cuál, para seguir una lista larga"],
         ], reads: true),
-        tool("edit_tracks", "Cambia título, artista o grupo de una o varias canciones, y con ello su archivo. Lo que no se dice se queda igual; un texto vacío quita el artista o el grupo.", [
-            "changes": ["type": "array", "items": ["type": "object", "required": ["id"], "properties": ["id": text("id de search_tracks"), "title": text("canción"), "artist": text("artista"), "group": text("grupo")]] as [String: Any]],
+        tool("edit_tracks", "Cambia título o artista de una o varias canciones, y con ello su archivo. Lo que no se dice se queda igual; un texto vacío quita el artista.", [
+            "changes": ["type": "array", "items": ["type": "object", "required": ["id"], "properties": ["id": text("id de search_tracks"), "title": text("canción"), "artist": text("artista")]] as [String: Any]],
         ], ["changes"]),
-        tool("rename_group", "Cambia el nombre de un grupo en todas sus canciones y archivos, incluidos los de su mundo.", ["from": text("nombre de ahora"), "to": text("nombre nuevo")], ["from", "to"]),
         tool("create_playlist", "Crea una lista, con canciones si se quiere.", ["name": text("nombre"), "tracks": list("ids, en orden")], ["name"]),
         tool("edit_playlist", "Cambia una lista: su nombre, qué tiene o en qué orden. Quitar de la lista no borra el archivo.", [
             "playlist": text("nombre de la lista"), "name": text("nombre nuevo"), "add": list("ids que añadir al final"), "remove": list("ids que quitar"),

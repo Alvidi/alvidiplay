@@ -163,8 +163,6 @@ struct TidySection: View {
                 Text(p.tags.title).fontWeight(.medium).lineLimit(1).help("Ahora: \(p.track.title)")
                 HStack(spacing: 8) {
                     if !p.tags.artist.isEmpty { Text(p.tags.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-                    Text(p.tags.album.isEmpty ? "Sin grupo" : p.tags.album).font(.caption.weight(.medium)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(Theme.blue.opacity(p.tags.album.isEmpty ? 0.1 : 0.35), in: Capsule())
                 }
             }
             Spacer()

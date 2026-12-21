@@ -67,16 +67,21 @@ enum TagEditor {
         return all
     }
 
-    /// «Canción - Artista - Grupo», en el mismo orden que se ve en la lista. Lo que falte se salta.
+    /// «Canción - Artista», en el mismo orden que se ve en la lista. Lo que falte se salta. El grupo ya no va en el nombre.
     static func fileName(_ tags: Tags, old: String) -> String {
         let mute = " (sin sonido)"
-        let name = [tags.title, tags.artist, tags.album].filter { !$0.isEmpty }.joined(separator: " - ")
+        let name = [tags.title, tags.artist].filter { !$0.isEmpty }.joined(separator: " - ")
         return MediaFinisher.safeName(name) + (old.hasSuffix(mute) ? mute : "")
     }
 
     /// Cómo las nombraba AlvidiPlay antes al editar: «Artista - Canción». Recién bajadas llevaban solo el título.
     static func oldFileName(_ tags: Tags, old: String) -> String {
         fileName(.init(title: tags.artist.isEmpty ? tags.title : tags.artist + " - " + tags.title, artist: "", album: ""), old: old)
+    }
+    /// Como las nombraba con grupo: «Canción - Artista - Grupo».
+    static func groupFileName(_ tags: Tags, old: String) -> String {
+        let mute = " (sin sonido)"
+        return MediaFinisher.safeName([tags.title, tags.artist, tags.album].filter { !$0.isEmpty }.joined(separator: " - ")) + (old.hasSuffix(mute) ? mute : "")
     }
 
     /// Los títulos de YouTube suelen ser «Artista - Canción (Official Video)». Los separa y quita la coletilla.

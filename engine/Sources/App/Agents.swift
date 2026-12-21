@@ -31,13 +31,6 @@ final class AgentDesk {
         case "library_overview": return overview()
         case "search_tracks": return try search(a)
         case "edit_tracks": return try await edit(a)
-        case "rename_group":
-            let from = try string(a, "from"), to = try string(a, "to")
-            let n = library.tracks.filter { Groups.belongs($0.album, to: from) }.count
-            guard n > 0 else { throw Refusal("No hay ningún grupo «\(from)».") }
-            let failed = await model.rename(group: from, to: to)
-            note("rename_group «\(from)» → «\(to)» (\(n))")
-            return failed.isEmpty ? "Hecho: \(n) pasan de «\(from)» a «\(to)»." : "No se ha podido en: \(failed.joined(separator: ", ")). El resto, sí."
         case "create_playlist":
             let name = try string(a, "name")
             guard !library.playlists.contains(where: { same($0.name, name) }) else { throw Refusal("Ya hay una lista «\(name)». Usa edit_playlist.") }
@@ -56,10 +49,9 @@ final class AgentDesk {
     // MARK: Leer
 
     private func overview() -> String {
-        let l = model.library, groups = Groups.all(in: l.tracks)
+        let l = model.library
         return """
-        \(l.music.count) canciones y \(l.videos.count) vídeos. Sin grupo: \(l.tracks.filter { $0.album.isEmpty }.count). Sin artista: \(l.tracks.filter { $0.artist.isEmpty }.count). Con enlace de YouTube: \(l.tracks.filter { $0.youtube != nil }.count).
-        GRUPOS: \(groups.isEmpty ? "ninguno" : groups.map { "\($0.name) (\($0.count))" }.joined(separator: ", "))
+        \(l.music.count) canciones y \(l.videos.count) vídeos. Sin artista: \(l.tracks.filter { $0.artist.isEmpty }.count). Con enlace de YouTube: \(l.tracks.filter { $0.youtube != nil }.count).
         LISTAS: \(l.playlists.isEmpty ? "ninguna" : l.playlists.map { "\($0.name) (\(l.tracks(in: $0).count))" }.joined(separator: ", "))
         """
     }
@@ -69,18 +61,17 @@ final class AgentDesk {
         var found = l.tracks
         if let p = a["playlist"] as? String, !p.isEmpty { found = l.tracks(in: try playlist(p)) }
         if let k = a["kind"] as? String { found = found.filter { $0.kind.rawValue == k } }
-        if let g = a["group"] as? String, !g.isEmpty { found = found.filter { Groups.belongs($0.album, to: g) } }
-        if let m = a["missing"] as? String { found = found.filter { m == "artist" ? $0.artist.isEmpty : $0.album.isEmpty } }
+        if let m = a["missing"] as? String { found = found.filter { m == "artist" && $0.artist.isEmpty } }
         if let t = a["text"] as? String { found = matching(t, found) }
         let from = max(0, a["offset"] as? Int ?? 0), limit = min(max(1, a["limit"] as? Int ?? 100), 500)
         let page = found.dropFirst(from).prefix(limit)
         guard !page.isEmpty else { return "Nada." }
         func cell(_ s: String) -> String { s.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ") }
         let rows = page.map { t in
-            "| \(cell(t.id)) | \(cell(t.title)) | \(cell(t.artist)) | \(cell(t.album)) | \(clockText(t.duration)) | \(t.youtube ?? "") | \(cell(l.playlists.filter { $0.items.contains(t.id) }.map(\.name).joined(separator: ", "))) |"
+            "| \(cell(t.id)) | \(cell(t.title)) | \(cell(t.artist)) | \(clockText(t.duration)) | \(t.youtube ?? "") | \(cell(l.playlists.filter { $0.items.contains(t.id) }.map(\.name).joined(separator: ", "))) |"
         }
         let left = found.count - from - page.count
-        return "\(found.count) en total.\(left > 0 ? " Quedan \(left): sigue con offset \(from + page.count)." : "") En los ids, «\\|» es «|».\n\n| id | canción | artista | grupo | dura | youtube | listas |\n|---|---|---|---|---|---|---|\n" + rows.joined(separator: "\n")
+        return "\(found.count) en total.\(left > 0 ? " Quedan \(left): sigue con offset \(from + page.count)." : "") En los ids, «\\|» es «|».\n\n| id | canción | artista | dura | youtube | listas |\n|---|---|---|---|---|---|\n" + rows.joined(separator: "\n")
     }
 
     private func status() -> String {
