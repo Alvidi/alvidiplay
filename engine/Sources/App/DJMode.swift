@@ -123,9 +123,36 @@ final class DJMode: ObservableObject {
     /// El botón de la barra: entra con lo que suena (o con toda la música) y, si ya está, sale.
     func toggle(player: Player, library: Library, screen: AppModel.Screen, plays: [String: Listening.Plays] = [:]) {
         if active { stop(); return }
+        // Sin preguntar: pincha ya lo que estás mirando, con el ánimo de la última vez.
         let (name, tracks) = Self.source(player: player, library: library, screen: screen, listening: plays)
-        request(name, tracks: tracks, player: player,
-                choices: Self.choices(player: player, library: library, listening: plays))
+        start(name, tracks: tracks, player: player)
+    }
+
+    /// Los ajustes (ánimo, efectos, fundido y otra lista), con clic derecho en el plato o desde la barra del DJ.
+    func settings(player: Player, library: Library, screen: AppModel.Screen, plays: [String: Listening.Plays] = [:]) {
+        let choices = Self.choices(player: player, library: library, listening: plays)
+        if active, let now = choices.first(where: { $0.name == listName }) {
+            request(now.name, tracks: now.tracks, player: player, choices: choices)
+        } else {
+            let (name, tracks) = Self.source(player: player, library: library, screen: screen, listening: plays)
+            request(name, tracks: tracks, player: player, choices: choices)
+        }
+    }
+
+    /// Cambiar el ánimo con el DJ en marcha vale desde la próxima mezcla; otra lista empieza de nuevo.
+    func apply(_ r: Request, choice: Choice, style: DJStyle) {
+        Self.lastStyle = style
+        asking = nil
+        if let session, choice.name == listName {
+            session.engine.style = style
+        } else {
+            start(choice.name, tracks: choice.tracks, player: r.player, style: style)
+        }
+    }
+
+    /// YouTube Music se ha puesto a sonar: el DJ espera en pausa.
+    func pauseForOther() {
+        if let e = session?.engine, e.isPlaying { e.pause(); publishNowPlaying() }
     }
 
     /// Las listas que se pueden mezclar: lo que suena, las tuyas, las automáticas y toda la música.
@@ -155,6 +182,8 @@ final class DJMode: ObservableObject {
         case .smart(let list):
             let songs = Taste.smart(list, library.tracks, listening).filter { $0.kind == .music }
             if !songs.isEmpty { return (list.rawValue, songs) }
+        case .music:
+            if !library.music.isEmpty { return ("Toda la música", library.music) }
         default: break
         }
         let queue = player.queue.filter { $0.kind == .music }
@@ -286,6 +315,10 @@ final class DJMode: ObservableObject {
 /// la mezcla en marcha con su avance, y quién ha entrado al acabar.
 struct DJBar: View {
     @ObservedObject var dj = DJMode.shared
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var listening: Listening
 
     var body: some View {
         if dj.active {
@@ -298,6 +331,9 @@ struct DJBar: View {
                 }
                 .animation(.easeInOut(duration: 0.35), value: dj.flash)
                 Spacer(minLength: 8)
+                IconButton(symbol: "slider.horizontal.3", label: "Ajustes del DJ") {
+                    dj.settings(player: player, library: library, screen: model.screen, plays: listening.plays)
+                }
                 IconButton(symbol: "forward.fill", label: "Mezclar ya con la siguiente") { dj.skip() }
                 IconButton(symbol: "xmark", label: "Salir del modo DJ") { dj.stop() }
             }
@@ -414,7 +450,11 @@ struct DJButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!dj.active && library.music.isEmpty)
-        .help(dj.active ? "Salir del modo DJ" : "Modo DJ: mezcla lo que suena (o toda tu música) en orden aleatorio, enlazando por ritmo y tono")
+        .help(dj.active ? "Salir del modo DJ (clic derecho: ajustes)" : "Modo DJ: mezcla ya la lista que estás mirando. Clic derecho: ánimo y efectos")
+        .contextMenu {
+            Button("Ajustes del DJ…") { dj.settings(player: player, library: library, screen: model.screen, plays: listening.plays) }
+            if dj.active { Button("Salir del modo DJ") { dj.stop() } }
+        }
         .accessibilityLabel(dj.active ? "Salir del modo DJ" : "Modo DJ")
     }
 }
@@ -514,7 +554,18 @@ struct DJSetupSheet: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            DisclosureGroup("Más opciones", isExpanded: $more) {
+            Button { withAnimation(.snappy) { more.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(more ? 90 : 0)).font(.callout.weight(.semibold))
+                    Text("Más opciones").font(.headline)
+                    Spacer()
+                }
+                .padding(.vertical, 8).padding(.horizontal, 10)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if more {
             VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Efectos").font(.headline)
@@ -540,12 +591,14 @@ struct DJSetupSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             }
-            .padding(.top, 8)
+            .padding(.horizontal, 10)
             }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Empezar") { DJMode.shared.begin(request, choice: chosen, style: style) }
+                Button(DJMode.shared.active && chosen.name == DJMode.shared.listName ? "Aplicar" : "Empezar") {
+                    DJMode.shared.apply(request, choice: chosen, style: style)
+                }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }

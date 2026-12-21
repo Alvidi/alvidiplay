@@ -91,7 +91,7 @@ final class AppModel: ObservableObject {
             return d.bool(forKey: "fundido") ? d.object(forKey: "segundosFundido") as? Double ?? 6 : 0
         }
         // Que no suenen a la vez la página y el reproductor: manda lo último que se pone.
-        browser.started = { [player] in if player.playing { player.pause() }; player.yieldMediaKeys() }
+        browser.started = { [player] in if player.playing { player.pause() }; DJMode.shared.pauseForOther(); player.yieldMediaKeys() }
         watching = player.$playing.removeDuplicates().sink { [browser] on in if on { browser.pause() } }
         // En las pruebas solo se abre si se le da un enchufe aparte.
         if fixed == nil || ProcessInfo.processInfo.environment["ALVIDIPLAY_ENCHUFE"] != nil {
