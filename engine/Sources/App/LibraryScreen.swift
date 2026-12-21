@@ -175,7 +175,7 @@ struct LibraryScreen: View {
 
     var body: some View {
         let all = kind == .music ? library.music : library.videos
-        let list = order.sorted(matching(filter, model.inGroup(all)))
+        let list = order.sorted(matching(filter, all))
         let name = kind == .music ? "Música" : "Vídeos"
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: name, subtitle: all.isEmpty ? nil : countText(list)) {
@@ -357,19 +357,6 @@ private struct TrackRow: View {
     }
 }
 
-/// El grupo de la canción: pulsarlo enseña todo lo de ese grupo.
-private struct GroupLink: View {
-    let track: Track
-    @EnvironmentObject private var model: AppModel
-    @State private var hover = false
-    var body: some View {
-        Button { model.show(group: track.album, like: track) } label: {
-            Text(track.album).foregroundStyle(hover ? AnyShapeStyle(Theme.sky) : AnyShapeStyle(Theme.sky.opacity(0.75))).underline(hover)
-        }
-        .buttonStyle(.plain).onHover { hover = $0 }.help("Ver todo lo de «\(track.album)»").accessibilityLabel("Grupo \(track.album)")
-    }
-}
-
 /// Las listas en las que está una canción. Pulsar una la abre; si no caben todas, «+2».
 private struct ListLinks: View {
     let lists: [Library.Playlist]
@@ -421,21 +408,6 @@ private struct ListLink: View {
             .foregroundStyle(hover ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }.accessibilityLabel("Lista \(list.name)")
-    }
-}
-
-/// Solo sale mientras se mira un grupo: dice cuál es y se pulsa para volver a verlo todo.
-struct GroupBar: View {
-    @EnvironmentObject private var model: AppModel
-    var body: some View {
-        if let group = model.group {
-            Button { model.group = nil } label: {
-                HStack(spacing: 7) { Text(group).fontWeight(.semibold).lineLimit(1); Image(systemName: "xmark").font(.caption.bold()).opacity(0.75) }
-                    .font(.callout).foregroundStyle(.white).padding(.horizontal, 11).padding(.vertical, 4)
-                    .background(Theme.blue.opacity(0.75), in: Capsule()).contentShape(Capsule())
-            }
-            .buttonStyle(.plain).padding(.horizontal, 18).help("Volver a verlo todo").accessibilityLabel("Dejar de ver solo el grupo \(group)")
-        }
     }
 }
 
@@ -545,7 +517,7 @@ struct PlaylistScreen: View {
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let all = library.tracks(in: playlist)
-            let found = matching(filter, model.inGroup(all))
+            let found = matching(filter, all)
             let list = order?.sorted(found) ?? found
             VStack(alignment: .leading, spacing: 10) {
                 ScreenHeader(title: playlist.name, subtitle: countText(list), rename: { model.rename(playlist) }, cover: all) {
@@ -563,7 +535,7 @@ struct PlaylistScreen: View {
                     EmptyState(symbol: "music.note.list", title: "Lista vacía",
                                text: "Ve a Música o a Vídeos y arrastra lo que quieras hasta el nombre de la lista, a la izquierda.")
                 } else if list.isEmpty { NothingFound(text: filter) } else {
-                    TrackList(tracks: list, playlist: id, movable: order == nil && filter.isEmpty && model.group == nil, order: order) {
+                    TrackList(tracks: list, playlist: id, movable: order == nil && filter.isEmpty, order: order) {
                         // Primer clic ordena, el segundo da la vuelta y el tercero deja el orden puesto a mano.
                         order = SortOrder.cycle(order, $0)
                     }

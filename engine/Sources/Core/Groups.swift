@@ -42,39 +42,6 @@ enum Groups {
 
     /// Los que no están dentro de otro.
     static func worlds(_ items: [Item]) -> [Item] { items.filter { i in !items.contains { $0 != i && belongs(i.name, to: $0.name) } } }
-
-    /// Cómo queda un grupo al cambiar el nombre de su mundo: de Dragon Ball a Bola de Dragón, «Dragon Ball GT» pasa a «Bola de Dragón GT».
-    static func renamed(_ name: String, from group: String, to new: String) -> String {
-        guard belongs(name, to: group) else { return name }
-        let k = key(group)
-        var i = name.startIndex
-        while i < name.endIndex, key(String(name[..<i])) != k { i = name.index(after: i) }
-        return new + name[i...]
-    }
-
-    /// Qué recomendar mientras se escribe. Con el campo vacío, se guía por el título de la canción.
-    static func suggestions(_ typed: String, hint: String, from items: [Item], limit: Int = 5) -> [String] {
-        let t = key(typed)
-        func joined(_ s: String) -> Set<String> {
-            let w = words(s)
-            return Set(w.indices.flatMap { starts(Array(w[$0...])) })
-        }
-        let said = joined(typed.isEmpty ? hint : typed)
-        func rank(_ name: String) -> Int? {
-            let w = words(name), k = key(name)
-            // El mundo de la canción: «Dragon Ball Opening» recomienda Dragon Ball Z y GT.
-            let sameWorld = starts(w).dropFirst().contains(where: said.contains)
-            if t.isEmpty { return said.contains(k) ? 0 : sameWorld ? 1 : nil }
-            if k.hasPrefix(t) { return 0 }
-            if w.indices.contains(where: { w[$0...].joined().hasPrefix(t) }) { return 1 }
-            if sameWorld || said.contains(k) { return 2 }
-            return t.count >= 4 && resembles(Array(t), Array(k)) ? 3 : nil
-        }
-        return items.filter { $0.name != typed }
-            .compactMap { i in rank(i.name).map { (i.name, $0) } }
-            .enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }
-            .prefix(limit).map(\.element.0)
-    }
 }
 
 /// ¿Se parece lo escrito al principio de la palabra? Cuenta letras de más, de menos, cambiadas o bailadas.

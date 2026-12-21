@@ -165,13 +165,6 @@ enum SelfTest {
         check(count("Dragon Ball") == 4 && count("dragonball gt") == 3 && count("Dragon Ball Z") == 1 && all.contains { $0.name == "Dragon Ball GT" }, "junta los grupos del mismo mundo \(all.map { "\($0.name) \($0.count)" })")
         check(worlds == ["Arcane", "Dragon Ball", "Pokémon", "Secret Level", "Space Jam", "Star Trek", "Star Wars"] || worlds == ["Arcane", "Dragon ball", "Pokémon", "Secret Level", "Space Jam", "Star Trek", "Star Wars"], "no junta lo que no tiene que ver \(worlds)")
         check(Groups.belongs("DragonBall Z", to: "Dragon Ball") && !Groups.belongs("Dragon Ball", to: "Dragon Ball Z") && !Groups.belongs("Dragon Balls", to: "Dragon Ball"), "Z entra en Dragon Ball y no al revés")
-        func ideas(_ typed: String, _ title: String = "") -> [String] { Groups.suggestions(typed, hint: title, from: all).map(Groups.key) }
-        let family = ["dragonball", "dragonballgt", "dragonballz"]
-        check(ideas("dra") == family && ideas("Dragon Ball S") == family && ideas("ball") == family && ideas("dragnball") == family, "recomienda al escribir \(ideas("dra")) \(ideas("Dragon Ball S")) \(ideas("dragnball"))")
-        check(Set(ideas("", "Dragon Ball Opening")) == Set(family) && ideas("", "ARCANE- Goodbye") == ["arcane"] && ideas("pokemn") == ["pokemon"] && ideas("", "Otra cosa") == [], "recomienda por el título \(ideas("", "Dragon Ball Opening"))")
-        check(Groups.renamed("Dragon ball GT", from: "Dragon Ball", to: "Bola de Dragón") == "Bola de Dragón GT" && Groups.renamed("dragonball gt", from: "Dragon Ball GT", to: "DB") == "DB"
-              && Groups.renamed("Arcane", from: "Dragon Ball", to: "X") == "Arcane", "cambia el nombre de un mundo entero")
-        check(ideas("xyz") == [] && !ideas("Arcane").contains("arcane"), "no recomienda lo que no pega ni lo ya escrito")
     }
 
     /// Meter archivos del Mac y tener los vídeos en otra carpeta.
@@ -309,11 +302,14 @@ enum SelfTest {
         try text.write(to: data, atomically: true, encoding: .utf8)
         let untouched = Library(fixedRoot: old)
         check(await wait(15, until: { untouched.tracks.count == 3 }) && untouched.tracks.contains { $0.id == "Música/AC-DC - Canción.m4a" }, "sin permiso no cambia ningún nombre")
+        try Data(#"{"Música/AC-DC - Canción.m4a": {"count": 3, "last": 0}}"#.utf8).write(to: old.appendingPathComponent(".alvidiplay/escuchas.json"))
         try Data().write(to: old.appendingPathComponent(".alvidiplay/nombres-al-abrir"))
         let library = Library(fixedRoot: old)
         check(await wait { library.tracks.count == 3 }, "lee la biblioteca antigua")
         let items = library.playlists.first { $0.id == list }?.items ?? []
         check(items == ["Música/Canción - AC-DC.m4a", "Vídeo/el mío.mp4", "Música/Onda - Grupo.wav"] && library.tracks.map(\.id).sorted() == items.sorted(), "pone los nombres de ahora \(items)")
+        let plays = (try? JSONSerialization.jsonObject(with: Data(contentsOf: old.appendingPathComponent(".alvidiplay/escuchas.json")))) as? [String: Any]
+        check(plays?["Música/Canción - AC-DC.m4a"] != nil && plays?["Música/AC-DC - Canción.m4a"] == nil, "las escuchas siguen a los nombres nuevos")
         check(library.tracks.first { $0.title == "Onda" }?.album == "Disco" && library.tracks.allSatisfy { t in now.tracks.contains { $0.title == t.title && $0.added == t.added } }, "conserva datos y fechas")
     }
 
