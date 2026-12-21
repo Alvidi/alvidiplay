@@ -85,12 +85,14 @@ struct RootView: View {
                             .padding(.horizontal, 24).padding(.vertical, 16).background(Theme.blue, in: Capsule()).shadow(radius: 14).allowsHitTesting(false)
                     }
                 }
-                DJBar().background(DJSetupHost())
+                DJBar()
                 if !wide { PlayerBar() }
             }
             .padding(.vertical, wide ? 0 : 12)
         }
         .ignoresSafeArea(edges: .top)
+        // Aquí y no en la barra del DJ: esa barra no existe hasta que el DJ arranca, y la hoja con ella tampoco.
+        .background(DJSetupHost())
     }
 }
 

@@ -522,11 +522,6 @@ struct PlaylistScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 ScreenHeader(title: playlist.name, subtitle: countText(list), rename: { model.rename(playlist) }, cover: all) {
                     FilterField(prompt: "Buscar en la lista", text: $filter)
-                    Button {
-                        DJMode.shared.request(playlist.name, tracks: all, player: player)
-                    } label: { Label("Modo DJ", systemImage: "opticaldisc.fill") }
-                        .disabled(!all.contains { $0.kind == .music })
-                        .help("Ordena la lista por ritmo y tono y la mezcla sola, sin cortes")
                     Menu {
                         PlaylistMenu(playlist: playlist)
                     } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Más")
@@ -562,11 +557,6 @@ struct SmartScreen: View {
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: list.rawValue, subtitle: countText(shown), cover: all) {
                 FilterField(prompt: "Buscar en la lista", text: $filter)
-                Button {
-                    DJMode.shared.start(list.rawValue, tracks: all, player: player)
-                } label: { Label("Modo DJ", systemImage: "opticaldisc.fill") }
-                    .disabled(all.isEmpty)
-                    .help("Ordena la lista por ritmo y tono y la mezcla sola, sin cortes")
             }
             if all.isEmpty {
                 EmptyState(symbol: list.symbol, title: "Aún no hay nada", text: list.empty)
