@@ -197,6 +197,10 @@ struct OptionsScreen: View {
                     Button("Abrir") { if let r = library.folder(for: .video) { NSWorkspace.shared.open(r) } }
                     Button("Cambiar…") { model.chooseVideoFolder() }
                 }
+                box("Ordenar la biblioteca", "square.on.square", "Encuentra las canciones repetidas o guarda un listado de todas para Excel o Numbers.") {
+                    Button("Buscar repetidas") { model.screen = .repeats }
+                    Button("Exportar listado…") { model.exportListing() }
+                }
                 box("Igualar volumen", "speaker.wave.2.fill", loudness.on && loudness.pending > 0
                     ? "Midiendo \(loudness.pending) más…" : "Todas suenan igual de fuertes. No cambia tus archivos.") {
                     Toggle("Igualar volumen", isOn: $loudness.on).toggleStyle(.switch).labelsHidden()
