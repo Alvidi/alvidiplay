@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// Arrastrar canciones y vídeos a las listas.
 ///
 /// No se usa el arrastre de `List` porque, si se coge la fila por una zona vacía, macOS cree que se quieren
-/// seleccionar varias y cuesta que arranque. Aquí empieza al mover el ratón 3 puntos, se coja por donde se coja.
+/// seleccionar varias y cuesta que arranque. Aquí empieza al mover el ratón 6 puntos, se coja por donde se coja.
 extension UTType { static let alvidiTrack = UTType(exportedAs: "com.alvidiplay.cancion") }
 
 private let boardType = NSPasteboard.PasteboardType(UTType.alvidiTrack.identifier)
@@ -68,7 +68,10 @@ final class DragController: NSObject, NSDraggingSource {
         guard keys.isEmpty else { return down }
         while let event = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if event.type == .leftMouseUp { NSApp.postEvent(event, atStart: true); return down }
-            if hypot(event.locationInWindow.x - down.locationInWindow.x, event.locationInWindow.y - down.locationInWindow.y) >= 3 {
+            // 6 puntos: un clic firme en el trackpad tiembla 3 o 4 sin querer, y eso es un clic, no un arrastre.
+            if hypot(event.locationInWindow.x - down.locationInWindow.x, event.locationInWindow.y - down.locationInWindow.y) >= 6 {
+                // Como en el Finder: lo que se coge queda marcado.
+                area.select()
                 begin(area, down)
                 return nil
             }
@@ -125,11 +128,14 @@ struct DragArea: NSViewRepresentable {
     let enabled: () -> Bool
     /// Quita la selección de la lista en la que está.
     var clear: () -> Void = {}
+    /// Marca esta, si no lo estaba, al empezar a arrastrarla.
+    var select: () -> Void = {}
 
     final class Area: NSView {
         var tracks: () -> [Track] = { [] }
         var enabled: () -> Bool = { true }
         var clear: () -> Void = {}
+        var select: () -> Void = {}
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         /// Está en una fila de una lista (no en una tarjeta de vídeo).
@@ -138,7 +144,7 @@ struct DragArea: NSViewRepresentable {
         override func viewDidMoveToWindow() { if window != nil { DragController.shared.add(self) } }
     }
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) { view.tracks = tracks; view.enabled = enabled; view.clear = clear }
+    func updateNSView(_ view: Area, context: Context) { view.tracks = tracks; view.enabled = enabled; view.clear = clear; view.select = select }
 }
 
 /// Lo que acompaña al ratón.

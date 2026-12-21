@@ -122,7 +122,7 @@ enum DragTest {
         print("primera lista a", Int(firstList))
 
         /// Pulsa en una fila, mueve el ratón y devuelve lo que se habría arrastrado. `x` es el sitio por el que se coge.
-        func items(_ rows: [Int], x: CGFloat = 600, move: CGFloat = 4) async -> NSPasteboard? {
+        func items(_ rows: [Int], x: CGFloat = 600, move: CGFloat = 8) async -> NSPasteboard? {
             guard let table = all(host).compactMap({ $0 as? NSTableView }).first else { print("no hay tabla"); return nil }
             table.selectRowIndexes(rows.count > 1 ? IndexSet(rows) : [], byExtendingSelection: false)
             await pause(0.3)
@@ -166,6 +166,7 @@ enum DragTest {
             check(await items([1], x: x) != nil, "se coge la fila por x = \(Int(x))")
         }
         check(await items([1], move: 0) == nil && model.player.current == nil, "un clic sin mover no arrastra ni reproduce")
+        check(await items([1], move: 4) == nil, "un clic que tiembla 4 puntos tampoco arrastra")
         if let b = await items([0, 3]) { await drop(b, fromTop: firstList) }
         check(inList() == [titles[2], titles[0], titles[3]], "varias a la vez, en orden: \(inList())")
         if let b = await items([0]) { await drop(b, fromTop: firstList) }
@@ -277,6 +278,33 @@ enum DragTest {
                                        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
             NSApp.sendEvent(esc); await pause(0.5)
             check(table.selectedRowIndexes.isEmpty, "Esc quita la selección: \(Array(table.selectedRowIndexes))")
+            // Clics simples seguidos, como con un ratón de verdad: el botón tarda en soltarse, la mano tiembla un poco
+            // y se pincha también en los bordes de la fila. Cada uno tiene que dejar marcada solo esa.
+            func human(_ row: Int, dy: CGFloat, jitter: Bool, hold: Double) {
+                let r = table.rect(ofRow: row)
+                let at = table.convert(NSPoint(x: 400, y: r.midY + dy * r.height / 2), to: nil)
+                func mouse(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                var later = [NSEvent]()
+                // Un clic firme en el trackpad se mueve hasta 4 o 5 puntos sin querer.
+                if jitter { later += [mouse(.leftMouseDragged, NSPoint(x: at.x + 2, y: at.y)), mouse(.leftMouseDragged, NSPoint(x: at.x + 3.5, y: at.y + 2))] }
+                later.append(mouse(.leftMouseUp, NSPoint(x: at.x + (jitter ? 3.5 : 0), y: at.y + (jitter ? 2 : 0))))
+                RunLoop.main.add(Timer(timeInterval: hold, repeats: false) { _ in for e in later { NSApp.postEvent(e, atStart: false) } }, forMode: .common)
+                NSApp.sendEvent(mouse(.leftMouseDown, at))
+            }
+            var lost: [String] = []
+            let plan: [(Int, CGFloat, Bool, Double)] = [(0, 0, false, 0.08), (4, 0, true, 0.15), (2, -0.9, false, 0.05), (6, 0.9, true, 0.2), (1, 0, true, 0.02),
+                                                        (5, -0.95, false, 0.3), (3, 0.95, true, 0.1), (7, 0, false, 0.06), (0, 0.5, true, 0.12), (6, 0, false, 0.04)]
+            for (n, step) in plan.enumerated() {
+                human(step.0, dy: step.1, jitter: step.2, hold: step.3)
+                // Unos rápidos, otros con calma.
+                await pause(n.isMultiple(of: 2) ? 0.35 : 0.7)
+                if table.selectedRowIndexes != [step.0] { lost.append("fila \(step.0) → \(Array(table.selectedRowIndexes))") }
+            }
+            check(lost.isEmpty, "diez clics simples seguidos marcan cada vez la suya: \(lost)")
+            table.selectRowIndexes([], byExtendingSelection: false)
             table.selectRowIndexes([], byExtendingSelection: false)
             // Y dentro de una lista, donde además se pueden mover a mano.
             model.screen = .playlist(list)

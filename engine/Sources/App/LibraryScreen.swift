@@ -277,7 +277,7 @@ struct TrackList: View {
                     } }
                     // Si la fila está entre las seleccionadas, van todas.
                     .background(DragArea(tracks: { selection.contains(track.id) ? tracks.filter { selection.contains($0.id) } : [track] },
-                                         enabled: { !model.nowPlayingOpen }, clear: { selection = [] }).padding(.horizontal, -20).padding(.vertical, -4))
+                                         enabled: { !model.nowPlayingOpen }, clear: { selection = [] }, select: { if !selection.contains(track.id) { selection = [track.id] } }).padding(.horizontal, -20).padding(.vertical, -4))
                     .listRowSeparator(.hidden)
                     // Lo que suena, en azul todo el rato. Las demás, una sí y otra no, con una franja muy suave.
                     .listRowBackground(Rectangle().fill(player.current?.id == track.id
