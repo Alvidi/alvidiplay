@@ -32,9 +32,17 @@ final class DragController: NSObject, NSDraggingSource {
 
     /// Espera a ver qué hace el ratón: si se mueve, arrastra; si se suelta, era un clic y sigue su camino normal.
     private func pressed(_ down: NSEvent) -> NSEvent? {
-        guard let window = down.window, down.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+        guard let window = down.window,
               let area = areas.allObjects.first(where: { $0.window === window && $0.visibleRect.contains($0.convert(down.locationInWindow, from: nil)) }),
               area.enabled() else { return down }
+        let keys = down.modifierFlags.intersection([.command, .shift, .control, .option])
+        // Control + clic marca o desmarca una suelta, como ⌘ (y como en Windows). El menú sigue con el botón derecho.
+        if keys == .control, area.inList {
+            return NSEvent.mouseEvent(with: .leftMouseDown, location: down.locationInWindow, modifierFlags: down.modifierFlags.subtracting(.control).union(.command),
+                                      timestamp: down.timestamp, windowNumber: down.windowNumber, context: nil, eventNumber: down.eventNumber,
+                                      clickCount: down.clickCount, pressure: down.pressure) ?? down
+        }
+        guard keys.isEmpty else { return down }
         while let event = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if event.type == .leftMouseUp { NSApp.postEvent(event, atStart: true); return down }
             if hypot(event.locationInWindow.x - down.locationInWindow.x, event.locationInWindow.y - down.locationInWindow.y) >= 3 {
@@ -86,6 +94,8 @@ struct DragArea: NSViewRepresentable {
         var enabled: () -> Bool = { true }
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        /// Está en una fila de una lista (no en una tarjeta de vídeo).
+        var inList: Bool { var v = superview; while let s = v { if s is NSTableView { return true }; v = s.superview }; return false }
         override func viewDidMoveToWindow() { if window != nil { DragController.shared.add(self) } }
     }
     func makeNSView(context: Context) -> Area { Area() }

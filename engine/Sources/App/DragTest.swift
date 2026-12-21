@@ -230,7 +230,90 @@ enum DragTest {
             click(1); click(2); await pause(0.5)
             check(model.player.current?.id == model.library.music.sorted { $0.added > $1.added }[2].id, "doble clic reproduce: \(model.player.current?.title ?? "nada")")
             model.player.stop()
+            // Varias a la vez: ⇧ coge desde la marcada hasta esa, ⌘ añade o quita una suelta.
+            func press(_ row: Int, _ flags: NSEvent.ModifierFlags) {
+                let at = table.convert(NSPoint(x: 400, y: table.rect(ofRow: row).midY), to: nil)
+                func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: at, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                // Como una persona: suelta el botón un poco después de pulsarlo.
+                let up = mouse(.leftMouseUp)
+                RunLoop.main.add(Timer(timeInterval: 0.12, repeats: false) { _ in NSApp.postEvent(up, atStart: false) }, forMode: .common)
+                NSApp.sendEvent(mouse(.leftMouseDown))
+            }
+            press(1, []); await pause(0.4)
+            press(3, .shift); await pause(0.4)
+            check(table.selectedRowIndexes == IndexSet(1...3), "⇧ + clic coge seguidas: \(Array(table.selectedRowIndexes))")
+            press(5, .command); await pause(0.4)
+            check(table.selectedRowIndexes == IndexSet([1, 2, 3, 5]), "⌘ + clic añade una suelta: \(Array(table.selectedRowIndexes))")
+            press(2, .command); await pause(0.4)
+            check(table.selectedRowIndexes == IndexSet([1, 3, 5]), "⌘ + clic quita una: \(Array(table.selectedRowIndexes))")
+            press(4, .control); await pause(0.4)
+            check(table.selectedRowIndexes == IndexSet([1, 3, 4, 5]), "control + clic también añade una suelta: \(Array(table.selectedRowIndexes))")
+            press(6, []); await pause(0.4)
+            check(table.selectedRowIndexes == [6], "un clic normal deja solo esa: \(Array(table.selectedRowIndexes))")
+            press(1, []); await pause(0.4)
+            press(4, .shift); await pause(0.4)
+            press(2, .shift); await pause(0.4)
+            check(table.selectedRowIndexes == IndexSet(1...2), "⇧ + clic otra vez rehace el tramo desde la primera: \(Array(table.selectedRowIndexes))")
+            press(4, .shift); await pause(0.4)
+            press(3, []); await pause(0.6)
+            check(table.selectedRowIndexes == [3], "un clic normal en una de las marcadas deja solo esa: \(Array(table.selectedRowIndexes))")
+            table.selectRowIndexes([], byExtendingSelection: false)
+            // Y dentro de una lista, donde además se pueden mover a mano.
+            model.screen = .playlist(list)
+            await pause(1)
+            if let inside = all(host).compactMap({ $0 as? NSTableView }).first {
+                func tap(_ row: Int, _ flags: NSEvent.ModifierFlags) {
+                    let at = inside.convert(NSPoint(x: 400, y: inside.rect(ofRow: row).midY), to: nil)
+                    func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                        NSEvent.mouseEvent(with: type, location: at, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    }
+                    NSApp.postEvent(mouse(.leftMouseUp), atStart: false)
+                    NSApp.sendEvent(mouse(.leftMouseDown))
+                }
+                tap(0, []); await pause(0.4)
+                tap(2, .shift); await pause(0.4)
+                check(inside.selectedRowIndexes == IndexSet(0...2), "en una lista, ⇧ + clic coge seguidas: \(Array(inside.selectedRowIndexes))")
+                tap(1, .command); await pause(0.4)
+                check(inside.selectedRowIndexes == IndexSet([0, 2]), "en una lista, ⌘ + clic quita una: \(Array(inside.selectedRowIndexes))")
+                inside.selectRowIndexes([], byExtendingSelection: false)
+            } else { check(false, "no hay tabla en la lista") }
+            model.screen = .music
+            await pause(1)
         }
+        // Editar canción: se pulsa en el campo y se escribe, como una persona.
+        for open in [false, true] { if let song = model.library.music.first {
+            model.player.volume = 0
+            if open { model.play(song, in: model.library.music); model.nowPlayingOpen = true; await pause(1) }
+            model.sheet = .edit(song)
+            await pause(1.5)
+            if let sheet = window.attachedSheet, let field = all(sheet.contentView!).compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable }) {
+                let spot = field.convert(NSPoint(x: field.bounds.maxX - 6, y: field.bounds.midY), to: nil)
+                for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+                    let e = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: sheet.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    if type == .leftMouseUp { NSApp.postEvent(e, atStart: false) } else { NSApp.sendEvent(e) }
+                }
+                await pause(0.5)
+                let before = field.stringValue
+                for letter in "xyz" {
+                    for type in [NSEvent.EventType.keyDown, .keyUp] {
+                        if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+                                                    context: nil, characters: String(letter), charactersIgnoringModifiers: String(letter), isARepeat: false, keyCode: 7) { NSApp.sendEvent(e) }
+                    }
+                }
+                await pause(0.5)
+                let now = (sheet.firstResponder as? NSTextView)?.string ?? field.stringValue
+                print("editar: responder", String(describing: sheet.firstResponder), "key", sheet.isKeyWindow, "antes", before, "ahora", now)
+                check(now.contains("xyz"), "en Editar canción se puede escribir\(open ? " (desde lo que suena)" : ""): «\(now)»")
+            } else { check(false, "no se abre Editar canción con campos") }
+            model.sheet = nil
+            await pause(1)
+            model.nowPlayingOpen = false; model.player.stop()
+        } }
         // Escribe un nombre tecla a tecla y pulsa Intro, como una persona.
         model.sheet = .newPlaylist([])
         await pause(1.5)
