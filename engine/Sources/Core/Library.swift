@@ -203,7 +203,7 @@ final class Library: ObservableObject {
     /// Solo cambia los que se llaman exactamente como los ponía AlvidiPlay; los demás nombres son del usuario.
     private func renameOld(_ tracks: [Track]) -> Bool {
         guard let asked = dataFile("nombres-al-abrir"), FileManager.default.fileExists(atPath: asked.path) else { return false }
-        var any = false
+        var any = false, renames: [(String, String)] = []
         for track in tracks where !track.artist.isEmpty || !track.album.isEmpty {
             let old = track.url.deletingPathExtension().lastPathComponent
             let new = TagEditor.fileName(track.tags, old: old)
@@ -212,12 +212,30 @@ final class Library: ObservableObject {
             guard new != old, ours.contains(old), !FileManager.default.fileExists(atPath: track.url.deletingLastPathComponent().appendingPathComponent(new + "." + track.url.pathExtension).path) else { continue }
             let target = MediaFinisher.freeURL(folder: track.url.deletingLastPathComponent(), name: new, ext: track.url.pathExtension)
             guard (try? FileManager.default.moveItem(at: track.url, to: target)) != nil else { continue }
-            moved(track.id, to: track.id.split(separator: "/").dropLast().joined(separator: "/") + "/" + target.lastPathComponent)
+            let id = track.id.split(separator: "/").dropLast().joined(separator: "/") + "/" + target.lastPathComponent
+            moved(track.id, to: id)
+            renames.append((track.id, id))
             any = true
         }
-        if any { save() }
+        if any {
+            save()
+            // Escuchas, análisis y descargas van por nombre de archivo: se pasan a los nuevos, estén ya abiertos o no.
+            for name in ["escuchas.json", "volumen.json", "descargas.json"] { Self.rekey(dataFile(name), renames) }
+            renames.forEach { old, new in edited.forEach { $0(old, new) } }
+        }
         try? FileManager.default.removeItem(at: asked)
         return any
+    }
+
+    /// Cambia los nombres viejos por los nuevos en un archivo de datos: claves de un diccionario o el campo «file» de una lista.
+    static func rekey(_ file: URL?, _ renames: [(String, String)]) {
+        guard let file, let data = try? Data(contentsOf: file), var root = try? JSONSerialization.jsonObject(with: data) else { return }
+        let map = Dictionary(renames, uniquingKeysWith: { a, _ in a })
+        if let d = root as? [String: Any] { root = Dictionary(d.map { (map[$0.key] ?? $0.key, $0.value) }, uniquingKeysWith: { a, _ in a }) }
+        else if let list = root as? [[String: Any]] {
+            root = list.map { j in var j = j; if let f = j["file"] as? String, let n = map[f] { j["file"] = n }; return j }
+        } else { return }
+        if let out = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) { try? out.write(to: file, options: .atomic) }
     }
 
     // MARK: Listas

@@ -280,14 +280,11 @@ enum DragTest {
         }
         // Atrás y adelante.
         model.screen = .music; model.search = ""
-        if let song = model.library.music.first {
-            model.show(group: "Arcane", like: song); model.screen = .videos
-            model.back(); let one = model.group; model.back(); let two = model.group
-            model.forward(); let three = model.group
-            model.search = "x"; model.back()
-            check(one == "Arcane" && two == nil && three == "Arcane" && model.search == "" && model.group == "Arcane" && model.screen == .music && model.canGoForward, "atrás y adelante")
-            model.group = nil
-        }
+        model.screen = .videos; model.screen = .playlist(list)
+        model.back(); let one = model.screen; model.back(); let two = model.screen
+        model.forward(); let three = model.screen
+        model.search = "x"; model.back()
+        check(one == .videos && two == .music && three == .videos && model.search == "" && model.screen == .music && model.canGoForward, "atrás y adelante")
         // Subir y bajar listas: de la primera a la última y vuelta, moviendo el ratón poco a poco.
         func names() -> [String] { model.library.playlists.map(\.name) }
         model.library.addPlaylist("Tercera")
@@ -445,29 +442,13 @@ enum DragTest {
         await shoot("3b-no-esta-en-la-lista")
         model.search = "zoo"; await shoot("3-buscar"); model.search = ""
         model.screen = .playlist(list); await shoot("4-lista")
-        if let song = model.library.music.first(where: { Groups.key($0.album).hasPrefix("dragonball") }) {
-            model.show(group: "Dragon Ball", like: song); await shoot("13-grupo")
-            var blank = song; blank.album = "" // sin grupo, para ver las recomendaciones
-            let sheet = NSHostingView(rootView: EditSheet(track: blank).environmentObject(model).environmentObject(model.library).environmentObject(model.player))
+        if let song = model.library.music.first {
+            let sheet = NSHostingView(rootView: EditSheet(track: song).environmentObject(model).environmentObject(model.library).environmentObject(model.player))
             sheet.appearance = NSAppearance(named: .darkAqua); sheet.wantsLayer = true; sheet.layer?.backgroundColor = NSColor.darkGray.cgColor
             sheet.frame.size = sheet.fittingSize
-            window.contentView?.addSubview(sheet); await shoot("14-editar-grupo", sheet); sheet.removeFromSuperview()
-            // Cambiar el grupo entero: todos sus archivos, por fuera y por dentro, y siguen en sus listas.
-            let of = model.library.tracks.filter { Groups.belongs($0.album, to: "Dragon Ball") }
-            let p = model.library.addPlaylist("De prueba", items: of.map(\.id))
-            await model.rename(group: "Dragon Ball", to: "Bola de Dragón")
-            await pause(2)
-            let now = model.library.tracks.filter { Groups.belongs($0.album, to: "Bola de Dragón") }
-            var inside = true
-            for t in now {
-                let items = (try? await AVURLAsset(url: t.url).load(.commonMetadata)) ?? []
-                let text = try? await AVMetadataItem.metadataItems(from: items, filteredByIdentifier: .commonIdentifierAlbumName).first?.load(.stringValue)
-                if text != t.album || !t.url.lastPathComponent.contains(t.album) { inside = false }
-            }
-            let good = now.count == of.count && inside && Set(model.library.playlists.first { $0.id == p }?.items ?? []) == Set(now.map(\.id)) && model.group == "Bola de Dragón"
-            print(good ? "bien  " : "FALLA ", "cambiar el grupo cambia sus \(now.count) archivos: \(now.map { $0.url.lastPathComponent })")
-            for n in ["OTS Covers", "Gimnasio por la mañana"] { model.library.addPlaylist(n, items: now.prefix(1).map(\.id) + model.library.music.prefix(4).map(\.id)) }
-            model.group = nil; await shoot("15-listas")
+            window.contentView?.addSubview(sheet); await shoot("14-editar", sheet); sheet.removeFromSuperview()
+            for n in ["OTS Covers", "Gimnasio por la mañana"] { model.library.addPlaylist(n, items: [song.id] + model.library.music.prefix(4).map(\.id)) }
+            model.screen = .music; await shoot("15-listas")
         }
         model.screen = .options; await shoot("4c-opciones")
         model.screen = .music; await pause(0.5)

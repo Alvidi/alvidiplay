@@ -112,6 +112,17 @@ final class LoudnessStore: ObservableObject {
         self.library = library
         self.defaults = defaults
         on = defaults?.object(forKey: Self.key) as? Bool ?? true
+        // Cambiar el nombre o las etiquetas no toca el sonido: el análisis sigue valiendo.
+        library.edited.append { [weak self] old, new in
+            guard let self, var entry = self.entries.removeValue(forKey: old) else { return }
+            if let before = library.tracks.first(where: { $0.id == old }) ?? library.tracks.first(where: { $0.id == new }),
+               case let url = before.url.deletingLastPathComponent().appendingPathComponent((new as NSString).lastPathComponent),
+               let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date {
+                entry = Entry(stamp: stamp, level: entry.level)
+            }
+            self.entries[new] = entry
+            self.save()
+        }
         watching = library.$tracks.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] tracks in
             MainActor.assumeIsolated { self?.measure(tracks) }
         }

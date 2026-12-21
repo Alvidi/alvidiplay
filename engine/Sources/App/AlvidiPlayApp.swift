@@ -18,19 +18,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Qué se está viendo: una pantalla y, dentro, quizá solo un grupo.
-    struct Place: Equatable { var screen = Screen.home; var group: String? }
+    /// Qué se está viendo.
+    struct Place: Equatable { var screen = Screen.home }
     @Published private var place = Place()
     @Published private var past: [Place] = []
     @Published private var future: [Place] = []
     var screen: Screen {
         get { place.screen }
         set { go(Place(screen: newValue)) }
-    }
-    /// El grupo que se está mirando; nil, todos.
-    var group: String? {
-        get { place.group }
-        set { go(Place(screen: screen, group: newValue)) }
     }
     @Published var nowPlayingOpen = false
     @Published var search = ""
@@ -275,35 +270,6 @@ final class AppModel: ObservableObject {
     func showIfVideo() { if player.current?.kind == .video { nowPlayingOpen = true } }
 
     func toggleFullScreen() { (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.toggleFullScreen(nil) }
-
-    func inGroup(_ tracks: [Track]) -> [Track] { group.map { g in tracks.filter { Groups.belongs($0.album, to: g) } } ?? tracks }
-
-    /// Cambia el nombre del grupo en todas sus canciones y vídeos: dentro de cada archivo y en su nombre.
-    @discardableResult
-    func rename(group old: String, to new: String) async -> [String] {
-        let name = new.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !Groups.key(name).isEmpty, name != old else { return [] }
-        var failed: [String] = []
-        for track in library.tracks where Groups.belongs(track.album, to: old) {
-            var tags = track.tags
-            tags.album = Groups.renamed(track.album, from: old, to: name)
-            guard tags != track.tags else { continue }
-            do { player.replace(track.id, with: try await library.edit(track, tags: tags)) } catch { failed.append(track.title) }
-        }
-        func fix(_ p: inout Place) { p.group = p.group.map { Groups.renamed($0, from: old, to: name) } }
-        fix(&place); for i in past.indices { fix(&past[i]) }; for i in future.indices { fix(&future[i]) }
-        if !failed.isEmpty { alert = "No he podido cambiar el grupo en: \(failed.joined(separator: ", "))." }
-        return failed
-    }
-
-    /// Dentro de una lista, solo lo de esa lista; fuera, todo lo del grupo en Música o en Vídeos.
-    func show(group name: String, like track: Track) {
-        search = ""
-        if case .playlist(let id) = screen, library.playlists.first(where: { $0.id == id })?.items.contains(track.id) == true {
-            go(Place(screen: screen, group: name)); return
-        }
-        go(Place(screen: track.kind == .music ? .music : .videos, group: name))
-    }
 
     func trash(_ track: Track) {
         do { try library.moveToTrash(track); player.forget(track.id) }
