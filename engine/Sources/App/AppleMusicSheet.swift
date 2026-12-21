@@ -27,7 +27,18 @@ final class AppleMusicImport: ObservableObject {
     @Published var rows: [Row] = []
     @Published var searching = false
     @Published var problem: String?
+    /// La barrita de la izquierda, quitada a mano con su X. Vuelve con la próxima búsqueda.
+    @Published var hidden = false
     private var stop = false
+
+    /// Las que aún esperan algo de ti: encontradas sin mandar a Descargar, o sin poder buscar.
+    var waiting: Int {
+        rows.filter { row in
+            guard !row.have, !row.sent else { return false }
+            if row.failed { return true }
+            switch row.verdict { case .sure, .doubtful: return true; default: return false }
+        }.count
+    }
 
     var songs: [AppleMusic.Song] {
         guard let export else { return [] }
@@ -54,7 +65,7 @@ final class AppleMusicImport: ObservableObject {
             if !have, let v = found[song] { apply(v, to: &row, videos: videos) }
             return row
         }
-        searching = true; stop = false; problem = nil
+        searching = true; stop = false; problem = nil; hidden = false
         defer { searching = false }
         let todo = rows.indices.filter { !rows[$0].have && rows[$0].verdict == nil }
         var failed = 0
@@ -294,23 +305,29 @@ struct AppleMusicProgress: View {
     @ObservedObject private var work = AppleMusicImport.shared
     @EnvironmentObject private var model: AppModel
     var body: some View {
-        if work.searching, model.screen != .appleMusic {
-            Button { model.search = ""; model.screen = .appleMusic } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "music.note.house").foregroundStyle(.secondary)
-                        Text("Apple Music").lineLimit(1)
-                        Spacer()
-                        Text("\(work.done) de \(work.rows.count)").monospacedDigit().foregroundStyle(.secondary)
+        // Mientras busca y después, mientras quede algo por revisar. Al acabar se va sola; la X la quita antes.
+        let waiting = work.waiting
+        if !work.hidden, work.searching || waiting > 0, model.screen != .appleMusic {
+            HStack(spacing: 4) {
+                Button { model.search = ""; model.screen = .appleMusic } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "music.note.house").foregroundStyle(.secondary)
+                            Text("Apple Music").lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(work.searching ? "\(work.done) de \(work.rows.count)" : "\(waiting) por revisar").monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .font(.callout)
+                        if work.searching { ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))).controlSize(.small) }
                     }
-                    .font(.callout)
-                    ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))).controlSize(.small)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain).help(work.searching ? "Buscando en YouTube Music. Púlsalo para ver la lista" : "Quedan canciones por revisar. Púlsalo para ver la lista")
+                IconButton(symbol: "xmark", label: "Quitar de aquí", size: 10) { work.hidden = true }
+                    .help("Quitar de aquí. Lo encontrado sigue en Descargar › Apple Music")
             }
-            .buttonStyle(.plain).help("Buscando en YouTube Music. Púlsalo para ver la lista")
+            .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 7)
+            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }

@@ -173,6 +173,15 @@ struct Sidebar: View {
             }
             .frame(maxHeight: .infinity)
             SidebarRow(screen: .options, title: "Opciones", symbol: "gearshape")
+            // Como en AlvidiNote: quién la hace y qué versión es.
+            VStack(alignment: .leading, spacing: 1) {
+                Text("AlvidiPlay " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+                Text("Made by Alvidi")
+            }
+            .font(.system(size: 10)).foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.top, 4)
+            .accessibilityElement(children: .combine)
         }
         .padding(12)
         .padding(.top, 34) // sitio para los botones de la ventana
