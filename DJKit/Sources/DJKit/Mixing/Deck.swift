@@ -11,6 +11,10 @@ final class Deck: @unchecked Sendable {
     let eq: AVAudioUnitEQ
     let mixer = AVAudioMixerNode()
     let lowBand: AVAudioUnitEQFilterParameters
+    /// Filtro de efectos: paso bajo para «la que entra tapada», paso alto para la subida de tensión.
+    let filter: AVAudioUnitEQFilterParameters
+    /// Eco de la que sale.
+    let delay = AVAudioUnitDelay()
 
     // Solo main actor
     var file: AVAudioFile?
@@ -29,6 +33,7 @@ final class Deck: @unchecked Sendable {
         let bands = e.bands
         eq = e
         lowBand = bands[0]
+        filter = bands[2]
         // Todo lo que sigue ya con self inicializado
         lowBand.filterType = .lowShelf
         lowBand.frequency = 150
@@ -45,6 +50,17 @@ final class Deck: @unchecked Sendable {
         timePitch.rate = 1
         timePitch.pitch = 0
         mixer.outputVolume = 0
+        delay.wetDryMix = 0
+        delay.feedback = 40
+        delay.lowPassCutoff = 5_000
+        delay.bypass = true
+    }
+
+    /// Quita los efectos (filtro y eco).
+    func clearEffects() {
+        filter.bypass = true
+        delay.wetDryMix = 0
+        delay.bypass = true
     }
 
     func setLowGain(_ db: Float) { lowBand.gain = db }
@@ -53,6 +69,7 @@ final class Deck: @unchecked Sendable {
     func resetForPlayback(volume: Float) {
         timePitch.rate = 1
         lowBand.gain = 0
+        clearEffects()
         mixer.outputVolume = volume
     }
 
@@ -196,6 +213,12 @@ final class MixAutomator: @unchecked Sendable {
                 out.mixer.outputVolume = v.outGain
                 out.setLowGain(v.outLowDB)
             }
+            if !p.mixDone {
+                if let hz = v.outFilterHz { out.filter.frequency = hz; out.filter.bypass = false }
+                if p.params.echo { out.delay.bypass = false; out.delay.wetDryMix = v.outEchoWet }
+            }
+            if let hz = v.inFilterHz { inc.filter.frequency = hz; inc.filter.bypass = false }
+            else if p.params.filterIn { inc.filter.bypass = true }
             inc.mixer.outputVolume = v.inGain
             inc.setLowGain(v.inLowDB)
             inc.timePitch.rate = Float(v.inRate)

@@ -111,6 +111,7 @@ public final class DJMixEngine: ObservableObject {
             engine.attach(deck.player)
             engine.attach(deck.timePitch)
             engine.attach(deck.eq)
+            engine.attach(deck.delay)
             engine.attach(deck.mixer)
             connectChain(deck, format: defaultFormat)
             connectOutput(deck)
@@ -237,7 +238,8 @@ public final class DJMixEngine: ObservableObject {
     private func connectChain(_ deck: Deck, format: AVAudioFormat?) {
         engine.connect(deck.player, to: deck.timePitch, format: format)
         engine.connect(deck.timePitch, to: deck.eq, format: format)
-        engine.connect(deck.eq, to: deck.mixer, format: format)
+        engine.connect(deck.eq, to: deck.delay, format: format)
+        engine.connect(deck.delay, to: deck.mixer, format: format)
         deck.format = format
     }
 
@@ -354,12 +356,12 @@ public final class DJMixEngine: ObservableObject {
         guard j < set.tracks.count else { return }
         let transition: PlannedTransition
         if j == mainIndex + 1, mainIndex < set.transitions.count {
-            transition = set.transitions[mainIndex]
+            transition = Self.styled(set.transitions[mainIndex], from: set.tracks[mainIndex], to: set.tracks[j], style: style)
         } else {
             transition = MixMath.fallbackTransition(from: set.tracks[mainIndex], to: set.tracks[j])
         }
         pending = PendingTransition(deckID: other.id, index: j, transition: transition,
-                                    crossfadeSeconds: plainCrossfadeSeconds)
+                                    crossfadeSeconds: style.longMixes ? 2 * plainCrossfadeSeconds : plainCrossfadeSeconds)
     }
 
     /// Programa el entrante para que arranque justo cuando el saliente pase por outStart.
@@ -387,14 +389,32 @@ public final class DJMixEngine: ObservableObject {
                                                    beatLength: outTrack.beatLength)
             wall = MixMath.wallSeconds(from: anchor.position, to: transition.outStart, rate: outRate)
         }
-        let params = MixMath.makeParams(transition: transition, outTrack: outTrack, inTrack: inTrack,
-                                        outRate: outRate, crossfadeSeconds: p.crossfadeSeconds)
+        // Cortes al ritmo: dos beats si van al mismo tempo; si no, un fundido de medio segundo.
+        let isCut = transition.lengthBeats <= 2
+        var params = MixMath.makeParams(transition: transition, outTrack: outTrack, inTrack: inTrack,
+                                        outRate: outRate, crossfadeSeconds: isCut ? 0.6 : p.crossfadeSeconds)
+        // Efectos elegidos en «¿Qué te apetece?». En los cortes no hay tiempo para filtros.
+        params.filterIn = style.filterIn && !isCut
+        params.riser = style.riser && !isCut
+        params.echo = style.echoOut
+        params.echoTime = MixMath.echoTime(bpm: outTrack.bpm)
+        if style.longMixes, params.bassSwap, transition.lengthBeats >= 32 {
+            params.swapWidth = min(params.swapWidth, 2 / Double(transition.lengthBeats))   // cambio de graves seco
+        }
         let start = MixMath.lateStart(wall: wall, minLead: minLead, inStart: params.inStart,
                                       inRate: params.inRate)
 
         inc.resetForPlayback(volume: 0)
         inc.timePitch.rate = Float(params.inRate)
         if params.bassSwap { inc.setLowGain(MixMath.bassCutDB) }
+        if params.filterIn {
+            inc.filter.filterType = .lowPass
+            inc.filter.frequency = MixMath.filterInHz(0) ?? 350
+            inc.filter.bypass = false
+        }
+        out.clearEffects()
+        if params.riser { out.filter.filterType = .highPass; out.filter.frequency = 20; out.filter.bypass = false }
+        if params.echo { out.delay.delayTime = params.echoTime; out.delay.wetDryMix = 0; out.delay.bypass = false }
         guard schedule(inc, from: start.inStart) else {
             // No hay audio en ese punto: probamos con la siguiente.
             markFailed(p.index)
@@ -480,6 +500,7 @@ public final class DJMixEngine: ObservableObject {
         } else {
             inc.mixer.outputVolume = 1
             inc.setLowGain(0)
+            inc.clearEffects()
         }
         if !plan.swapped { setCurrent(plan.inIndex, reason: .skipped) }
         prepareNext()
@@ -490,6 +511,7 @@ public final class DJMixEngine: ObservableObject {
         guard var plan = activePlan, !plan.mixDone else { return }
         automator.markMixDone()
         decks[plan.outDeck].stop()
+        decks[plan.inDeck].clearEffects()
         plan.mixDone = true
         if !plan.swapped {
             plan.swapped = true
@@ -531,6 +553,16 @@ public final class DJMixEngine: ObservableObject {
         d.player.play()
         setCurrent(p.index, reason: .cut)
         prepareNext()
+    }
+
+    /// La transición planificada, cambiada según el estilo: cortes al ritmo en canciones rápidas y fuertes.
+    nonisolated static func styled(_ t: PlannedTransition, from a: TrackAnalysis, to b: TrackAnalysis, style: DJStyle) -> PlannedTransition {
+        var t = t
+        if style.beatCuts, MixMath.wantsCut(a, b), let drop = MixMath.dropPoint(b) {
+            t.inStart = drop
+            t.lengthBeats = 2
+        }
+        return t
     }
 
     /// Resume para la interfaz el estado de la mezcla, redondeado a décimas para no publicar de más.

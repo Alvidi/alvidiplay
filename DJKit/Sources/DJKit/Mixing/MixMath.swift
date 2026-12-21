@@ -14,6 +14,11 @@ struct TransitionParams: Sendable, Equatable {
     var rampStartIn: TimeInterval   // posición del entrante donde empieza la rampa a rate 1
     var rampLength: TimeInterval    // duración de la rampa (segundos de archivo del entrante)
     var phaseLock: Bool             // corregir deriva de fase durante la mezcla
+    // Efectos (DJStyle)
+    var filterIn = false            // el entrante empieza tapado (paso bajo) y se abre
+    var riser = false               // el saliente se afina (paso alto) antes del cambio
+    var echo = false                // el saliente se va con eco
+    var echoTime: TimeInterval = 0  // tiempo del eco (s)
 }
 
 /// Valores de automatización en un instante.
@@ -25,6 +30,9 @@ struct AutomationValues: Sendable, Equatable {
     var inRate: Double
     var mixProgress: Double     // 0...1
     var rampProgress: Double    // 0...1
+    var inFilterHz: Float? = nil    // paso bajo del entrante; nil = sin filtro
+    var outFilterHz: Float? = nil   // paso alto del saliente; nil = sin filtro
+    var outEchoWet: Float = 0       // 0...100
 }
 
 enum MixMath {
@@ -39,6 +47,55 @@ enum MixMath {
     static let phaseMaxError: Double = 0.25    // errores mayores no se persiguen
 
     static func clamp01(_ x: Double) -> Double { min(max(x, 0), 1) }
+
+    // MARK: Efectos
+
+    /// Paso bajo del entrante: tapado al empezar (350 Hz) y abierto del todo al 70 % de la mezcla.
+    static func filterInHz(_ progress: Double) -> Float? {
+        let end = 0.7
+        guard progress < end else { return nil }
+        let x = clamp01(progress / end)
+        return Float(350 * pow(18_000 / 350, x * x))   // se abre despacio y luego deprisa
+    }
+
+    /// Paso alto del saliente: sube de 20 Hz a 900 Hz hasta la mitad de la mezcla y se queda.
+    static func riserHz(_ progress: Double) -> Float {
+        let x = clamp01(progress / 0.5)
+        return Float(20 * pow(900 / 20, x))
+    }
+
+    /// Cuánto eco lleva el saliente: nada en la primera mitad, hasta un 45 % al final.
+    static func echoWet(_ progress: Double) -> Float {
+        Float(45 * smoothstep((progress - 0.4) / 0.5))
+    }
+
+    /// Eco a tres corcheas (un beat y medio de corchea: el «dotted eighth» de los DJ), o 0,3 s sin BPM.
+    static func echoTime(bpm: Double) -> TimeInterval {
+        bpm > 0 ? min(1.5, 0.75 * 60 / bpm) : 0.3
+    }
+
+    /// ¿Merece un corte al ritmo en vez de una mezcla? Canciones rápidas y con fuerza.
+    static func wantsCut(_ a: TrackAnalysis, _ b: TrackAnalysis) -> Bool {
+        a.bpm >= 110 && b.bpm >= 110 && a.energy >= 0.5 && b.energy >= 0.5
+    }
+
+    /// Dónde entrar «en lo fuerte»: el primer subidón claro de energía, cuadrado al compás.
+    /// nil si la canción no tiene uno claro (o es corta).
+    static func dropPoint(_ t: TrackAnalysis) -> TimeInterval? {
+        let c = t.energyCurve
+        guard t.beatLength > 0, c.count >= 40 else { return nil }
+        let from = max(Int(t.mixInPoint) + 8, 16), to = min(c.count, Int(t.duration) - 45)
+        guard from < to else { return nil }
+        for i in from..<to {
+            let before = c[(i - 4)..<i].reduce(0, +) / 4
+            if c[i] >= 0.75, c[i] - before >= 0.15 {
+                let bar = 4 * t.beatLength
+                let n = ((Double(i) - t.firstBeat) / bar).rounded(.down)
+                return max(0, t.firstBeat + n * bar)
+            }
+        }
+        return nil
+    }
 
     /// Crossfade de potencia constante: out² + in² = 1.
     static func equalPower(_ progress: Double) -> (out: Double, in: Double) {
@@ -158,7 +215,10 @@ enum MixMath {
         }
         let rate = p.inRate + (1 - p.inRate) * smoothstep(ramp)
         return AutomationValues(outGain: Float(g.out), inGain: Float(g.in), outLowDB: outLow,
-                                inLowDB: inLow, inRate: rate, mixProgress: mix, rampProgress: ramp)
+                                inLowDB: inLow, inRate: rate, mixProgress: mix, rampProgress: ramp,
+                                inFilterHz: p.filterIn && !mixDone ? filterInHz(mix) : nil,
+                                outFilterHz: p.riser && !mixDone ? riserHz(mix) : nil,
+                                outEchoWet: p.echo && !mixDone ? echoWet(mix) : 0)
     }
 
     /// Error de fase del entrante (s de archivo; > 0 = va adelantado).
