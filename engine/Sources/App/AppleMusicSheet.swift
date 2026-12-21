@@ -17,6 +17,8 @@ final class AppleMusicImport: ObservableObject {
         var pick: String?
         /// Ya mandada a Descargar desde su propio botón.
         var sent = false
+        /// No se ha podido buscar (sin red): sigue sin buscar.
+        var failed = false
     }
     @Published var export: AppleMusic.Export?
     @Published var fileName = ""
@@ -52,31 +54,53 @@ final class AppleMusicImport: ObservableObject {
             if !have, let v = found[song] { apply(v, to: &row, videos: videos) }
             return row
         }
-        searching = true; stop = false
+        searching = true; stop = false; problem = nil
         defer { searching = false }
         let todo = rows.indices.filter { !rows[$0].have && rows[$0].verdict == nil }
+        var failed = 0
         // De dos en dos: más rápido y sin agobiar a YouTube.
         for start in stride(from: 0, to: todo.count, by: 2) {
             if stop { break }
             let batch = todo[start..<min(start + 2, todo.count)].map { ($0, rows[$0].song) }
-            let results = await withTaskGroup(of: (Int, AppleMusic.Song, [AppleMusic.Candidate]).self) { group in
-                for (i, song) in batch {
-                    group.addTask { (i, song, (try? await AppleMusic.search(song, tool: tool) { p, a in Data(try await CommandRunner().run(p, a).output.utf8) }) ?? []) }
-                }
-                var all: [(Int, AppleMusic.Song, [AppleMusic.Candidate])] = []
+            let results = await withTaskGroup(of: (Int, AppleMusic.Song, [AppleMusic.Candidate]?).self) { group in
+                for (i, song) in batch { group.addTask { (i, song, await Self.find(song, tool: tool)) } }
+                var all: [(Int, AppleMusic.Song, [AppleMusic.Candidate]?)] = []
                 for await r in group { all.append(r) }
                 return all
             }
             for (i, song, list) in results where i < rows.count && rows[i].song == song {
-                // Si la búsqueda falla (sin red), no se apunta: se reintenta la próxima vez.
-                guard !list.isEmpty || !stop else { continue }
+                // Si la búsqueda falla (sin red), no se apunta: se queda sin buscar y «Buscar otra vez» la reintenta.
+                guard let list else {
+                    rows[i].failed = true; failed += 1
+                    problem = "Sin conexión con YouTube Music: \(failed == 1 ? "una no se ha" : "\(failed) no se han") podido buscar. Pulsa «Buscar otra vez»."
+                    continue
+                }
                 let v = AppleMusic.judge(song, list)
                 found[song] = v
                 apply(v, to: &rows[i], videos: videos)
             }
         }
     }
+    /// Una canción en YouTube Music; nil si no se ha podido buscar (sin red, el descargador falla). Un reintento tras una pausa.
+    nonisolated private static func find(_ song: AppleMusic.Song, tool: URL) async -> [AppleMusic.Candidate]? {
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+            let found = try? await AppleMusic.search(song, tool: tool) { p, a in
+                let r = try await CommandRunner().run(p, a)
+                guard r.status == 0 else { throw MediaFinisher.Failure(r.errors) }
+                return Data(r.output.utf8)
+            }
+            if let found { return found }
+        }
+        return nil
+    }
     func cancel() { stop = true }
+    /// ¿Se puede bajar? En una dudosa, solo si ha elegido una («Ninguna»: nada que bajar).
+    func canSend(_ row: Row) -> Bool {
+        if case .doubtful = row.verdict { return row.pick != nil }
+        return true
+    }
+    func canSend(_ row: UUID) -> Bool { rows.first { $0.id == row }.map(canSend) ?? false }
     /// Lo encontrado de cada canción, para no buscarla dos veces.
     private var found: [AppleMusic.Song: AppleMusic.Verdict] = [:]
     private func apply(_ v: AppleMusic.Verdict, to row: inout Row, videos: Set<String>) {
@@ -202,7 +226,8 @@ struct AppleMusicSheet: View {
                         .help("Ábrela en YouTube para comprobar que es la buena")
                     if row.sent {
                         Label("En descargas", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
-                    } else {
+                    } else if AppleMusicImport.shared.canSend(row) {
+                        // En una dudosa se baja solo la elegida; con «Ninguna», nada.
                         Button { download($row, id) } label: { Label("Descargar", systemImage: "arrow.down.circle") }
                             .buttonStyle(.borderedProminent)
                     }
@@ -216,7 +241,7 @@ struct AppleMusicSheet: View {
         @ViewBuilder private var status: some View {
             if row.have { Text("Ya la tienes").font(.callout).foregroundStyle(.secondary) } else {
                 switch row.verdict {
-                case nil: ProgressView().controlSize(.small)
+                case nil: if row.failed { Text("Sin buscar").font(.callout).foregroundStyle(.orange).help("No se ha podido buscar: sin conexión con YouTube Music") } else { ProgressView().controlSize(.small) }
                 case .missing: Text("No encontrada").font(.callout).foregroundStyle(.secondary)
                 case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 460, alignment: .trailing)
                         .help("Canción oficial en YouTube Music: mismo artista, mismo nombre y misma duración")
@@ -249,6 +274,9 @@ struct AppleMusicCheckBar: View {
                 Spacer()
                 if work.isSent(c.row) {
                     Label("En descargas", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else if !work.canSend(c.row) {
+                    // Dudosa con «Ninguna» elegida: se escucha, pero para bajarla hay que elegirla en la lista.
+                    Text("Elige cuál en la lista para bajarla").font(.callout).foregroundStyle(.secondary)
                 } else {
                     Button { work.send(c.row, c.video, to: downloader) } label: { Label("Descargar esta", systemImage: "arrow.down.circle") }
                         .buttonStyle(.borderedProminent)

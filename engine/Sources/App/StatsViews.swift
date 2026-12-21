@@ -97,8 +97,8 @@ struct StatsEntry: View {
     @EnvironmentObject private var listening: Listening
     @State private var hover = false
     var body: some View {
-        let winner = Taste.winner(library.tracks, listening.plays)
-        let streak = Taste.stats(library.tracks, listening.plays, .week).streak
+        let winner = StatsCache.shared.winner(library, listening)
+        let streak = StatsCache.shared.stats(library, listening, .week).streak
         Button { model.screen = .stats(.all) } label: {
             HStack(spacing: 16) {
                 Image(systemName: "chart.bar.xaxis").font(.system(size: 22, weight: .bold)).foregroundStyle(.white)
@@ -135,7 +135,7 @@ struct StatsScreen: View {
     @State private var width: CGFloat = 1040
 
     var body: some View {
-        let shown = Self.year(year, listening.plays)
+        let shown = Self.year(year, StatsCache.shared.years(library, listening))
         VStack(alignment: .leading, spacing: 10) {
             header(shown)
             ScrollView {
@@ -159,8 +159,7 @@ struct StatsScreen: View {
     }
 
     /// El año guardado puede no tener escuchas (otra carpeta): entonces, el más nuevo que sí tiene.
-    static func year(_ saved: Int, _ plays: [String: Listening.Plays]) -> Int {
-        let all = Taste.years(plays)
+    static func year(_ saved: Int, _ all: [Int]) -> Int {
         return all.contains(saved) ? saved : all[0]
     }
 
@@ -187,7 +186,7 @@ struct StatsScreen: View {
                 if usesPeriod {
                     VStack(alignment: .trailing, spacing: 6) {
                         Chips(items: Taste.Period.allCases, selection: $period) { $0.rawValue }
-                        if period == .year { Chips(items: Taste.years(listening.plays), selection: Binding(get: { shown }, set: { year = $0 })) { String($0) } }
+                        if period == .year { Chips(items: StatsCache.shared.years(library, listening), selection: Binding(get: { shown }, set: { year = $0 })) { String($0) } }
                     }
                 }
             }
@@ -214,12 +213,77 @@ struct StatsScreen: View {
     private func subtitle(_ year: Int) -> String {
         switch page {
         case .all:
-            let ever = Taste.stats(library.tracks, listening.plays, .ever)
+            let ever = StatsCache.shared.stats(library, listening, .ever)
             return "Desde siempre: \(Fmt.count(ever.plays, "escucha", "escuchas")), \(Fmt.count(ever.songs, "canción", "canciones")) y \(Fmt.time(ever.seconds)) de música."
         case .winners: return "La más escuchada de cada semana, de lunes a domingo."
         case .year(let y): return "Todo lo que escuchaste en \(String(y))."
         default: return StatsData.when(period, year)
         }
+    }
+}
+
+// MARK: - Cuentas guardadas
+
+/// Las cuentas de las estadísticas, hechas una vez y guardadas: cambiar el ancho de la ventana o pasar el ratón no las rehace.
+/// Se tiran todas cuando cambian las canciones, las listas o las escuchas, y al cambiar de día (semanas, meses y rachas van por días).
+@MainActor
+final class StatsCache {
+    static let shared = StatsCache()
+    private var tracks: [Track] = [], playlists: [Library.Playlist] = [], version = -1, until = Date.distantPast
+    private var memo: [AnyHashable: Any] = [:]
+
+    private func value<T>(_ key: AnyHashable, _ library: Library, _ listening: Listening, _ make: () -> T) -> T {
+        let now = Date()
+        // Comparar las listas es casi gratis si no han cambiado: comparten memoria.
+        if listening.version != version || now >= until || library.tracks != tracks || library.playlists != playlists {
+            memo = [:]; tracks = library.tracks; playlists = library.playlists; version = listening.version
+            let cal = Taste.calendar
+            until = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now.addingTimeInterval(3600)
+        }
+        if let hit = memo[key] as? T { return hit }
+        let made = make()
+        memo[key] = made
+        return made
+    }
+    /// El año solo importa con «Año»: así la semana de 2025 y la de 2026 son la misma cuenta.
+    private func key(_ name: String, _ period: Taste.Period, _ year: Int?) -> AnyHashable { [name, period.rawValue, period == .year ? year.map(String.init) ?? "" : ""] }
+
+    func stats(_ l: Library, _ s: Listening, _ period: Taste.Period, year: Int? = nil) -> Taste.Stats {
+        value(key("stats", period, year), l, s) { Taste.stats(l.tracks, s.plays, period, year: year) }
+    }
+    func top(_ l: Library, _ s: Listening, _ period: Taste.Period, year: Int? = nil, limit: Int = 5) -> [Taste.Ranked] {
+        value([key("top", period, year), limit], l, s) { Taste.top(l.tracks, s.plays, period, year: year, limit: limit) }
+    }
+    func summary(_ l: Library, _ s: Listening, _ period: Taste.Period, year: Int? = nil) -> Taste.Summary {
+        value(key("summary", period, year), l, s) { Taste.summary(l.tracks, s.plays, l.playlists, period, year: year) }
+    }
+    func winner(_ l: Library, _ s: Listening) -> Taste.Winner? {
+        value("winner", l, s) { Taste.winner(l.tracks, s.plays) }
+    }
+    func winners(_ l: Library, _ s: Listening, weeks: Int) -> [Taste.Winner] {
+        value(["winners", weeks] as [AnyHashable], l, s) { Taste.winners(l.tracks, s.plays, weeks: weeks) }
+    }
+    func years(_ l: Library, _ s: Listening) -> [Int] {
+        value("years", l, s) { Taste.years(s.plays) }
+    }
+    func artists(_ l: Library, _ s: Listening, _ period: Taste.Period, year: Int) -> [StatsData.Artist] {
+        value(key("artists", period, year), l, s) { StatsData.artists(l.tracks, s.plays, period, year: year) }
+    }
+    func timeline(_ l: Library, _ s: Listening, _ period: Taste.Period, year: Int) -> [StatBar] {
+        value(key("timeline", period, year), l, s) { StatsData.timeline(l.tracks, s.plays, period, year: year) }
+    }
+    func clock(_ l: Library, _ s: Listening, _ period: Taste.Period, year: Int) -> (hours: [StatBar], days: [StatBar]) {
+        value(key("clock", period, year), l, s) { StatsData.clock(l.tracks, s.plays, period, year: year) }
+    }
+    func ideas(_ l: Library, _ s: Listening, turn: Int) -> [Taste.Idea] {
+        value(["ideas", turn] as [AnyHashable], l, s) { Taste.ideas(l.tracks, s.plays, turn: turn) }
+    }
+    func weekMix(_ l: Library, _ s: Listening) -> [Track] {
+        value("weekMix", l, s) { Taste.weekMix(l.tracks, s.plays) }
+    }
+    /// Lo último que entró, lo más nuevo primero.
+    func newest(_ l: Library, _ s: Listening) -> [Track] {
+        value("newest", l, s) { l.tracks.sorted { $0.added > $1.added } }
     }
 }
 
@@ -240,7 +304,8 @@ enum StatsData {
     /// Minutos escuchados en cada día, mes o año del periodo.
     static func timeline(_ tracks: [Track], _ plays: [String: Listening.Plays], _ period: Taste.Period, year: Int) -> [StatBar] {
         let cal = Taste.calendar
-        let length = Dictionary(tracks.map { ($0.id, $0.duration) }, uniquingKeysWith: { a, _ in a })
+        // Solo música, como las demás cifras: los vídeos no cuentan.
+        let length = Dictionary(tracks.filter { $0.kind == .music }.map { ($0.id, $0.duration) }, uniquingKeysWith: { a, _ in a })
         let range = Taste.span(period, year: year).now
         let unit: Calendar.Component = period == .week ? .weekday : period == .month ? .day : period == .year ? .month : .year
         var sum: [Int: Double] = [:]
@@ -258,12 +323,13 @@ enum StatsData {
         }
     }
 
-    /// Escuchas por hora del día y por día de la semana (solo las que tienen su hora apuntada).
-    static func clock(_ plays: [String: Listening.Plays], _ period: Taste.Period, year: Int) -> (hours: [StatBar], days: [StatBar]) {
+    /// Escuchas por hora del día y por día de la semana (solo las que tienen su hora apuntada, y solo de la música que sigue en la biblioteca).
+    static func clock(_ tracks: [Track], _ plays: [String: Listening.Plays], _ period: Taste.Period, year: Int, now: Date = Date()) -> (hours: [StatBar], days: [StatBar]) {
         let cal = Taste.calendar
-        let range = Taste.span(period, year: year).now
+        let range = Taste.span(period, year: year, now: now).now
+        let music = Set(tracks.lazy.filter { $0.kind == .music }.map(\.id))
         var hours: [Int: Double] = [:], days: [Int: Double] = [:]
-        for p in plays.values {
+        for (id, p) in plays where music.contains(id) {
             for d in p.times ?? [] where Taste.inside(d, range) {
                 hours[cal.component(.hour, from: d), default: 0] += 1
                 days[cal.component(.weekday, from: d), default: 0] += 1
@@ -528,11 +594,12 @@ private struct Overview: View {
     @Environment(\.statsWidth) private var w
 
     var body: some View {
-        let s = Taste.stats(library.tracks, listening.plays, period, year: year)
-        let ever = period == .ever ? s : Taste.stats(library.tracks, listening.plays, .ever)
-        let top = Taste.top(library.tracks, listening.plays, period, year: year)
-        let artists = StatsData.artists(library.tracks, listening.plays, period, year: year)
-        let winner = Taste.winner(library.tracks, listening.plays)
+        let cache = StatsCache.shared
+        let s = cache.stats(library, listening, period, year: year)
+        let ever = period == .ever ? s : cache.stats(library, listening, .ever)
+        let top = cache.top(library, listening, period, year: year)
+        let artists = cache.artists(library, listening, period, year: year)
+        let winner = cache.winner(library, listening)
         let now = period != .year || year == Taste.calendar.component(.year, from: Date())
         let cards = 4 + [s.part != nil, !s.discoveries.isEmpty, s.loop != nil, !artists.isEmpty].filter { $0 }.count
         VStack(alignment: .leading, spacing: 22) {
@@ -567,7 +634,7 @@ private struct Overview: View {
 
     private var minutes: some View {
         Panel(title: "Minutos de música", symbol: "chart.bar.fill", color: StatColor.time, open: { model.screen = .stats(.time) }) {
-            BarsChart(bars: StatsData.timeline(library.tracks, listening.plays, period, year: year), color: StatColor.time, unit: "Minutos", height: 230)
+            BarsChart(bars: StatsCache.shared.timeline(library, listening, period, year: year), color: StatColor.time, unit: "Minutos", height: 230)
         }
     }
 
@@ -622,9 +689,9 @@ private struct YearsRow: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Tus años").font(.title3.bold())
             LazyVGrid(columns: [GridItem(.adaptive(minimum: w >= wideScreen ? 260 : 200), spacing: 14)], spacing: 14) {
-                ForEach(Taste.years(listening.plays), id: \.self) { y in
-                    let s = Taste.stats(library.tracks, listening.plays, .year, year: y)
-                    let first = Taste.top(library.tracks, listening.plays, .year, year: y, limit: 1).first?.track
+                ForEach(StatsCache.shared.years(library, listening), id: \.self) { y in
+                    let s = StatsCache.shared.stats(library, listening, .year, year: y)
+                    let first = StatsCache.shared.top(library, listening, .year, year: y, limit: 1).first?.track
                     YearTile(year: y, plays: s.plays, seconds: s.seconds, cover: first) { model.screen = .stats(.year(y)) }
                 }
             }
@@ -664,7 +731,7 @@ private struct SongsPage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let top = Taste.top(library.tracks, listening.plays, period, year: year, limit: 500)
+        let top = StatsCache.shared.top(library, listening, period, year: year, limit: 500)
         Panel(title: Fmt.count(top.count, "canción", "canciones"), symbol: "music.note", color: StatColor.songs) {
             if top.isEmpty { Text("Aún no hay escuchas.").foregroundStyle(.secondary) }
             LazyVGrid(columns: listColumns(w), spacing: 2) {
@@ -682,7 +749,7 @@ private struct ArtistsPage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let all = StatsData.artists(library.tracks, listening.plays, period, year: year)
+        let all = StatsCache.shared.artists(library, listening, period, year: year)
         VStack(alignment: .leading, spacing: 16) {
             if !all.isEmpty {
                 BarsChart(bars: all.prefix(10).map { StatBar(label: $0.name, value: Double($0.plays)) }, color: StatColor.artists, unit: "Escuchas", height: 200)
@@ -704,8 +771,8 @@ private struct TimePage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let s = Taste.stats(library.tracks, listening.plays, period, year: year)
-        let bars = StatsData.timeline(library.tracks, listening.plays, period, year: year)
+        let s = StatsCache.shared.stats(library, listening, period, year: year)
+        let bars = StatsCache.shared.timeline(library, listening, period, year: year)
         let busiest = bars.max { $0.value < $1.value }
         let cards = LazyVGrid(columns: w >= wideScreen ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)] : [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
             StatCard(symbol: "clock.fill", label: "Tiempo escuchando", value: Fmt.time(s.seconds), note: StatsData.when(period, year), color: StatColor.time)
@@ -734,8 +801,8 @@ private struct WhenPage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let s = Taste.stats(library.tracks, listening.plays, period, year: year)
-        let c = StatsData.clock(listening.plays, period, year: year)
+        let s = StatsCache.shared.stats(library, listening, period, year: year)
+        let c = StatsCache.shared.clock(library, listening, period, year: year)
         VStack(alignment: .leading, spacing: 16) {
             if c.hours.allSatisfy({ $0.value == 0 }) {
                 Text("\(StatsData.when(period, year)) no hay escuchas con su hora apuntada.").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
@@ -775,7 +842,7 @@ private struct DiscoveriesPage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let found = Taste.stats(library.tracks, listening.plays, period, year: year).discoveries
+        let found = StatsCache.shared.stats(library, listening, period, year: year).discoveries
         Panel(title: Fmt.count(found.count, "canción nueva", "canciones nuevas"), symbol: "sparkles", color: StatColor.discoveries) {
             if found.isEmpty { Text("\(StatsData.when(period, year)) no has descubierto canciones.").foregroundStyle(.secondary) }
             LazyVGrid(columns: listColumns(w), spacing: 2) {
@@ -794,8 +861,8 @@ private struct WinnersPage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let winner = Taste.winner(library.tracks, listening.plays)
-        let past = Taste.winners(library.tracks, listening.plays, weeks: 52)
+        let winner = StatsCache.shared.winner(library, listening)
+        let past = StatsCache.shared.winners(library, listening, weeks: 52)
         VStack(alignment: .leading, spacing: 20) {
             if let winner { WinnerHero(winner: winner) }
             if !past.isEmpty {
@@ -850,9 +917,10 @@ private struct YearPage: View {
     @EnvironmentObject private var listening: Listening
     @Environment(\.statsWidth) private var w
     var body: some View {
-        let s = Taste.stats(library.tracks, listening.plays, .year, year: year)
-        let top = Taste.top(library.tracks, listening.plays, .year, year: year, limit: 20)
-        let artists = StatsData.artists(library.tracks, listening.plays, .year, year: year)
+        let cache = StatsCache.shared
+        let s = cache.stats(library, listening, .year, year: year)
+        let top = cache.top(library, listening, .year, year: year, limit: 20)
+        let artists = cache.artists(library, listening, .year, year: year)
         VStack(alignment: .leading, spacing: 18) {
             if s.plays == 0 {
                 Text("Aún no hay escuchas en \(String(year)).").foregroundStyle(.secondary)
@@ -867,7 +935,7 @@ private struct YearPage: View {
                     if let loop = s.loop { StatCard(symbol: "repeat", label: "En bucle", value: "\(loop.times) veces en un día", note: "\(loop.track.title), el \(Fmt.day(loop.day))", color: StatColor.loop) }
                 }
                 let chart = Panel(title: "Minutos de música, mes a mes", symbol: "chart.bar.fill", color: StatColor.time) {
-                    BarsChart(bars: StatsData.timeline(library.tracks, listening.plays, .year, year: year), color: StatColor.time, unit: "Minutos")
+                    BarsChart(bars: cache.timeline(library, listening, .year, year: year), color: StatColor.time, unit: "Minutos")
                 }
                 if wide {
                     // Panorámica: las cifras y la gráfica del año en la misma fila.

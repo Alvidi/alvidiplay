@@ -11,12 +11,14 @@ struct HomeScreen: View {
     @State private var width: CGFloat = 1040
 
     var body: some View {
-        let new = library.tracks.sorted { $0.added > $1.added }
-        let ideas = Taste.ideas(library.tracks, listening.plays, turn: turn)
-        let mix = Taste.weekMix(library.tracks, listening.plays)
-        let year = StatsScreen.year(self.year, listening.plays)
-        let top = Taste.top(library.tracks, listening.plays, period, year: year)
-        let summary = Taste.summary(library.tracks, listening.plays, library.playlists, period, year: year)
+        // Todo sale de las cuentas guardadas: al cambiar el ancho de la ventana no se rehace nada.
+        let cache = StatsCache.shared, years = cache.years(library, listening)
+        let new = cache.newest(library, listening)
+        let ideas = cache.ideas(library, listening, turn: turn)
+        let mix = cache.weekMix(library, listening)
+        let year = StatsScreen.year(self.year, years)
+        let top = cache.top(library, listening, period, year: year)
+        let summary = cache.summary(library, listening, period, year: year)
         // El ancho del contenido: en una pantalla panorámica cada bloque se reparte mejor.
         let w = max(width - 40, 300), wide = w >= wideScreen
         VStack(alignment: .leading, spacing: 10) {
@@ -38,7 +40,7 @@ struct HomeScreen: View {
                                 HStack {
                                     Text("Tu top").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                                     Spacer()
-                                    if period == .year { Chips(items: Taste.years(listening.plays), selection: Binding(get: { year }, set: { self.year = $0 })) { String($0) } }
+                                    if period == .year { Chips(items: years, selection: Binding(get: { year }, set: { self.year = $0 })) { String($0) } }
                                     Chips(items: Taste.Period.allCases, selection: $period) { $0.rawValue }
                                 }
                                 TopList(rows: top, summary: summary, period: period, year: year, wide: wide)

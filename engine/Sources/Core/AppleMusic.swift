@@ -130,9 +130,10 @@ enum AppleMusic {
     }
 
     /// Busca en YouTube Music sin cuenta, con el descargador. Unos diez segundos por canción.
+    /// Si falla (sin red, respuesta rara) lanza error: [] es solo «YouTube no tiene nada».
     static func search(_ s: Song, tool: URL, run: (URL, [String]) async throws -> Data) async throws -> [Candidate] {
         let data = try await run(tool, ["-J", "--playlist-items", "1-3", "--skip-download", "--no-warnings", searchPage(s).absoluteString])
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw MediaFinisher.Failure("YouTube Music no ha contestado bien.") }
         return (root["entries"] as? [[String: Any]] ?? []).compactMap { e in
             guard let id = e["id"] as? String, id.count == 11 else { return nil }
             let artists = (e["artists"] as? [String])?.joined(separator: ", ") ?? (e["artist"] as? String) ?? (e["channel"] as? String) ?? ""

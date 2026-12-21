@@ -531,8 +531,12 @@ enum SelfTest {
             let wk = Taste.stats(songs, s, .week, now: now, calendar: cal)
             check(wk.streak == 3 && wk.bestStreak == 3, "racha de días seguidos \(wk.streak) \(wk.bestStreak)")
             check(Taste.stats(songs, s, .ever, now: now.addingTimeInterval(2 * d), calendar: cal).streak == 0, "la racha se rompe al saltarse un día")
-            check(wk.part == .dawn && wk.weekday == 3, "hora y día favoritos \(String(describing: wk.part)) \(String(describing: wk.weekday))")
-            check(wk.plays == 14 && wk.songs == 3 && wk.seconds == 14 * 60, "escuchas, canciones y tiempo de la semana")
+            // El vídeo (nueve veces de madrugada) no cuenta: las cifras son de canciones, como el top.
+            check(wk.part == .morning && wk.weekday == 4, "hora y día favoritos, sin vídeos \(String(describing: wk.part)) \(String(describing: wk.weekday))")
+            check(wk.plays == 5 && wk.songs == 2 && wk.seconds == 5 * 60, "escuchas, canciones y tiempo de la semana, sin vídeos")
+            let ghost: [String: Listening.Plays] = s.merging(["borrada": heard([at(2027, 3, 9, 4)])]) { a, _ in a }
+            let hours = StatsData.clock(songs, ghost, .week, year: 2027, now: now).hours
+            check(hours.reduce(0) { $0 + $1.value } == 5, "a qué hora, sin vídeos ni canciones borradas")
             check(wk.discoveries.isEmpty && Taste.stats(songs, s, .month, now: now, calendar: cal).discoveries.map(\.id) == ["e"], "descubrimientos del mes")
             check(Taste.firstHeard(s[a.id]) == at(2026, 5, 1, 10) && Taste.firstHeard(s[c.id]) == at(2025, 12, 31, 23), "la primera vez que la escuchaste")
         }

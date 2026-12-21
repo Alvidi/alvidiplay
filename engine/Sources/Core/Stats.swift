@@ -94,7 +94,7 @@ extension Taste {
     }
 
     struct Stats: Equatable {
-        /// Escuchas y canciones distintas del periodo.
+        /// Escuchas y canciones distintas del periodo. Todo cuenta solo música: los vídeos no son canciones, como en el top.
         var plays = 0, songs = 0
         var seconds = 0.0
         /// Días seguidos escuchando hasta hoy (o ayer, si hoy aún no) y el récord dentro del periodo.
@@ -116,7 +116,7 @@ extension Taste {
         var days = Set<Date>(), allDays = Set<Date>(), parts: [DayPart: Int] = [:], weekdays: [Int: Int] = [:]
         var found: [(Track, Date)] = [], loops: [Loop] = [], artists: [String: Int] = [:], names: [String: String] = [:]
         for (id, p) in plays {
-            guard let t = byID[id] else { continue }
+            guard let t = byID[id], t.kind == .music else { continue }
             let all = dates(p)
             for d in all { allDays.insert(cal.startOfDay(for: d)) }
             let here = all.filter { inside($0, range) }
@@ -130,7 +130,6 @@ extension Taste {
                 weekdays[cal.component(.weekday, from: d), default: 0] += 1
                 perDay[cal.startOfDay(for: d), default: 0] += 1
             }
-            guard t.kind == .music else { continue }
             if let first = all.min(), inside(first, range) { found.append((t, first)) }
             if let best = perDay.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), best.value > 1 { loops.append(Loop(track: t, times: best.value, day: best.key)) }
             let k = Groups.key(t.artist)

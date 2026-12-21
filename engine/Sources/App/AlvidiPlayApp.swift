@@ -103,6 +103,10 @@ final class AppModel: ObservableObject {
         }
         // Espacio pausa y sigue; las flechas atrasan o adelantan 10 segundos. Nada de esto mientras se escribe.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Escribiendo, ⌘← y ⌘→ van al principio o al final de la línea, no cambian de canción (el menú las cogería antes).
+            if [123, 124].contains(event.keyCode), event.modifierFlags.contains(.command), let text = event.window?.firstResponder as? NSTextView {
+                text.keyDown(with: event); return nil
+            }
             guard [49, 123, 124].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, event.window?.attachedSheet == nil, event.window?.sheetParent == nil,
                   !(event.window?.firstResponder is NSTextView), !Self.inPage(event.window?.firstResponder) else { return event }
             return MainActor.assumeIsolated {

@@ -10,7 +10,9 @@ final class Listening: ObservableObject {
         /// Lo guardado antes puede no tenerlo o tener menos fechas que `count`: esas escuchas cuentan el día de `last`.
         var times: [Date]? = nil
     }
-    @Published private(set) var plays: [String: Plays] = [:]
+    @Published private(set) var plays: [String: Plays] = [:] { didSet { version &+= 1 } }
+    /// Sube cada vez que cambian las escuchas: las cuentas guardadas de las estadísticas saben así cuándo rehacerse.
+    private(set) var version = 0
     private let library: Library
     private var loaded: URL?
     private var watch: AnyCancellable?
@@ -150,15 +152,16 @@ enum Taste {
         var seconds: Double
     }
 
-    /// El resumen de al lado del top: artista favorito, lista más puesta y tiempo escuchando.
+    /// El resumen de al lado del top: artista favorito, lista más puesta y tiempo escuchando (artista y tiempo, solo música, como las estadísticas).
     static func summary(_ tracks: [Track], _ plays: [String: Listening.Plays], _ playlists: [Library.Playlist], _ period: Period, year: Int? = nil, now: Date = Date(), calendar cal: Calendar = calendar) -> Summary {
         let cur = counts(plays, period, year: year, now: now, calendar: cal).now
+        let music = tracks.filter { $0.kind == .music }
         var byArtist: [String: Int] = [:], name: [String: String] = [:]
-        for t in tracks { let k = Groups.key(t.artist), n = cur[t.id] ?? 0; guard !k.isEmpty, n > 0 else { continue }; byArtist[k, default: 0] += n; if name[k] == nil { name[k] = t.artist } }
+        for t in music { let k = Groups.key(t.artist), n = cur[t.id] ?? 0; guard !k.isEmpty, n > 0 else { continue }; byArtist[k, default: 0] += n; if name[k] == nil { name[k] = t.artist } }
         let artist = byArtist.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { name[$0.key] }
         let lists = playlists.map { l in (l, l.items.reduce(0) { $0 + (cur[$1] ?? 0) }) }.filter { $0.1 > 0 }
         let playlist = lists.max { $0.1 < $1.1 }?.0
-        let seconds = tracks.reduce(0.0) { $0 + Double(cur[$1.id] ?? 0) * $1.duration }
+        let seconds = music.reduce(0.0) { $0 + Double(cur[$1.id] ?? 0) * $1.duration }
         return Summary(artist: artist, playlist: playlist, seconds: seconds)
     }
 
