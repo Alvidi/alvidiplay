@@ -86,8 +86,10 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     private func heard(_ body: Any) {
         guard let d = body as? [String: Any], let raw = d["id"] as? String else { started(); return }
         guard site == .music, let id = YouTubeLink.id(YouTubeLink.page(raw)) else { return }
-        video = id
-        song = (d["title"] as? String).map { String($0.prefix(120)) }.flatMap { $0.isEmpty ? nil : $0 }
+        let title = (d["title"] as? String).map { String($0.prefix(120)) }.flatMap { $0.isEmpty ? nil : $0 }
+        // Solo se avisa si cambia: cada aviso repinta la pantalla mientras la página cambia de canción.
+        if video != id { video = id }
+        if song != title { song = title }
     }
 
     /// Solo YouTube y la entrada de Google se quedan aquí; lo demás se abre en el navegador de siempre.
@@ -190,7 +192,7 @@ struct GrabButton: View {
         let job = downloader.jobs.first { $0.video == video && ($0.active || $0.state == .done) }
         // Para no bajar dos veces la misma sin querer.
         let queued = onlyAudio && downloader.jobs.contains { $0.video == video && $0.mode == .audio && $0.active }
-        let have = onlyAudio && library.music.contains { $0.youtube == video }
+        let have = onlyAudio && library.tracks.contains { $0.kind == .music && $0.youtube == video }
         let note: String? = added ? "Añadida a descargas" : have ? "Ya la tienes" : queued ? "Bajando…" : nil
         Button { if onlyAudio, tool.status == .ready { pick(.audio) } else { asking = true } } label: {
             Label(note ?? song.map { "Descargar «\($0.count > 34 ? $0.prefix(32) + "…" : $0[...])»" } ?? "Descargar", systemImage: note == nil ? "arrow.down" : "checkmark")

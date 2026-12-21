@@ -369,7 +369,23 @@ final class Player: ObservableObject {
         }
     }
 
+    /// Mientras suena YouTube Music, las teclas de música y el «Ahora suena» del Mac son de la página:
+    /// si no, «siguiente» iría a este reproductor (o a nada) y el cambio de canción se haría esperar.
+    private var yielded = false
+    func yieldMediaKeys() {
+        guard !playing, !yielded else { return }
+        yielded = true
+        remoteCommands(on: false)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+    private func remoteCommands(on: Bool) {
+        let c = MPRemoteCommandCenter.shared()
+        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.nextTrackCommand, c.previousTrackCommand, c.changePlaybackPositionCommand] { command.isEnabled = on }
+    }
+
     private func publishInfo() {
+        // Vuelve a mandar este reproductor en cuanto suena algo suyo.
+        if yielded { guard playing else { return }; yielded = false; remoteCommands(on: true) }
         let center = MPNowPlayingInfoCenter.default()
         guard let t = current else { center.nowPlayingInfo = nil; center.playbackState = .stopped; return }
         var info: [String: Any] = [

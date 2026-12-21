@@ -229,6 +229,9 @@ final class Downloader: ObservableObject {
         }
     }
 
+    /// Cuándo se enseñó por última vez el progreso de cada descarga.
+    private var shown: [UUID: Date] = [:]
+
     private func update(_ id: UUID, _ change: (inout DownloadJob) -> Void) {
         if let i = jobs.firstIndex(where: { $0.id == id }) { change(&jobs[i]) }
     }
@@ -286,7 +289,12 @@ final class Downloader: ObservableObject {
                     let news = meter.read(line)
                     guard title != nil || news != nil else { return }
                     Task { @MainActor [weak self] in
-                        self?.update(job.id) {
+                        guard let self else { return }
+                        // yt-dlp escribe muchas líneas por segundo: la barra se mueve 4 veces por segundo como mucho,
+                        // para no repintar la app entera (y frenar YouTube Music) mientras baja.
+                        if title == nil, let shown = self.shown[job.id], Date().timeIntervalSince(shown) < 0.25 { return }
+                        self.shown[job.id] = Date()
+                        self.update(job.id) {
                             if let title { $0.title = title }
                             if let news, $0.state == .downloading, news.progress >= $0.progress {
                                 $0.progress = news.progress; $0.step = news.step; $0.pace = 0.4
