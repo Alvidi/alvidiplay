@@ -192,11 +192,14 @@ struct LibraryScreen: View {
             } else {
                 VStack(spacing: 6) {
                     SortBar(order: order) { order = order.pressed($0) }
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 18)], spacing: 20) {
-                            ForEach(list) { VideoCard(track: $0, list: list) }
+                    // En pantallas anchas las tarjetas crecen en vez de salir muchísimas pequeñas: unas 6 o 7 por fila como mucho.
+                    GeometryReader { g in
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(400, max(220, g.size.width / 7.5))), spacing: 18)], spacing: 20) {
+                                ForEach(list) { VideoCard(track: $0, list: list) }
+                            }
+                            .padding(.horizontal, 20).padding(.vertical, 8)
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 8)
                     }
                 }
             }
@@ -260,7 +263,8 @@ struct TrackList: View {
         // En qué listas está cada una, también la que se está viendo. La columna sale siempre que haya listas, para que no aparezca y desaparezca.
         var homes: [String: [Library.Playlist]] = [:]
         for p in library.playlists { for id in Set(p.items) { homes[id, default: []].append(p) } }
-        let column: CGFloat? = library.playlists.isEmpty ? nil : min(260, max(96, list.width * 0.22))
+        // En pantallas anchas (más de 1500) crece también su tope, para que no quede un hueco enorme tras el nombre.
+        let column: CGFloat? = library.playlists.isEmpty ? nil : min(260 + max(0, list.width - 1500) * 0.25, max(96, list.width * 0.22))
         return VStack(spacing: 0) {
         // 100 y 44: lo que hay en la fila antes del nombre (altavoz y carátula) y después del tiempo (icono de origen).
         SortBar(order: order, press: press, leading: edges.left + 100, trailing: edges.right + 44, lists: column).padding(.top, 8)
@@ -363,7 +367,8 @@ private struct ListLinks: View {
     var body: some View {
         if !lists.isEmpty {
             ViewThatFits(in: .horizontal) {
-                ForEach(Array((1...min(3, lists.count)).reversed()), id: \.self) { row($0).fixedSize() }
+                // Caben más cuanto más ancha es la columna.
+                ForEach(Array((1...min(6, lists.count)).reversed()), id: \.self) { row($0).fixedSize() }
                 row(1) // ni una entera: se corta el nombre
             }
             .font(.callout).lineLimit(1)

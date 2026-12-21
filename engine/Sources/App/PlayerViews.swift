@@ -24,19 +24,24 @@ struct PlayerBar: View {
             .frame(minWidth: 160, alignment: .leading)
             .help("Abrir lo que suena")
             .disabled(player.current == nil)
+            .layoutPriority(1)
+            // En pantallas muy anchas, los mandos se quedan en medio con un tope y el sobrante va a los lados.
+            Spacer(minLength: 0)
 
             VStack(spacing: 2) {
                 if dj.url != nil { DJTransport(size: 15) } else { Transport(size: 15) }
                 if dj.url != nil { DJTimeline() } else { Scrubber(clock: player.clock) }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: 1100)
             .disabled(player.current == nil && dj.url == nil)
+            .layoutPriority(1)
+            Spacer(minLength: 0)
 
             // Estos dos, siempre: si se apagan con la barra, el panel del ecualizador se queda apagado aunque luego suene algo.
-            DJButton()
-            EqualizerButton()
-            // Si la ventana es estrecha, el volumen se encoge antes que nada.
-            VolumeSlider().frame(minWidth: 80, maxWidth: 120)
+            DJButton().layoutPriority(1)
+            EqualizerButton().layoutPriority(1)
+            // Si la ventana es estrecha, el volumen se encoge antes que nada; si es muy ancha, crece un poco.
+            VolumeSlider().frame(minWidth: 80, idealWidth: 120, maxWidth: 160).layoutPriority(1)
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
         // Sin caja: la onda llega de lado a lado.
@@ -153,21 +158,24 @@ struct NowPlaying: View {
             Backdrop(cover: 0.7)
             WindowBar()
             if cinema { Color.black.ignoresSafeArea() }
+            // Las medidas crecen con la ventana: en un portátil quedan como siempre; en una panorámica no sobra hueco.
+            GeometryReader { g in let s = Sizes(g.size.width, full: model.fullScreen)
             HStack(spacing: 24) {
                 ZStack(alignment: .bottom) {
                     VStack(spacing: 18) {
-                        picture(track)
-                        if !cinema { titles(track); controls.background { SoundWave().padding(.horizontal, -400).padding(.vertical, -20) } }
+                        picture(track, side: s.art)
+                        if !cinema { titles(track, s); controls(s).background { SoundWave().padding(.horizontal, -400).padding(.vertical, -20) } }
                     }
                     if cinema {
-                        VStack(spacing: 10) { titles(track); controls }.padding(.bottom, 30).opacity(hidden ? 0 : 1)
+                        VStack(spacing: 10) { titles(track, s); controls(s) }.padding(.bottom, 30).opacity(hidden ? 0 : 1)
                     }
                 }
                 .frame(maxWidth: .infinity)
-                if queueOpen, !hidden { queue.frame(width: 260).transition(.move(edge: .trailing).combined(with: .opacity)) }
+                if queueOpen, !hidden { queue(s).frame(width: s.queue).transition(.move(edge: .trailing).combined(with: .opacity)) }
             }
-            .padding(cinema ? 0 : 24).padding(.top, cinema ? 0 : 26)
+            .padding(cinema ? 0 : s.margin).padding(.top, cinema ? 0 : 26)
             .animation(.spring(duration: 0.35), value: queueOpen)
+            }
         }
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 8) {
@@ -199,14 +207,26 @@ struct NowPlaying: View {
         }
     }
 
+    /// Lo que cambia con el ancho. Hasta ~1300 puntos, lo de siempre; a partir de ahí crece hasta un tope.
+    private struct Sizes {
+        let art, controls, queue, margin: CGFloat
+        let big: Bool
+        init(_ w: CGFloat, full: Bool) {
+            art = full ? min(max(620, w * 0.4), 1100) : min(max(420, w * 0.34), 900)
+            controls = min(max(640, w * 0.4), 1000)
+            queue = min(max(260, w * 0.18), 440)
+            margin = w > 1800 ? 40 : 24
+            big = w > 1800
+        }
+    }
+
     @ViewBuilder
-    private func picture(_ track: Track?) -> some View {
+    private func picture(_ track: Track?, side: CGFloat) -> some View {
         if track?.kind == .video {
             VideoSurface(player: player.av).clipShape(RoundedRectangle(cornerRadius: cinema ? 0 : 18, style: .continuous))
                 .shadow(color: .black.opacity(cinema ? 0 : 0.35), radius: 24, y: 10)
                 .overlay { Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { model.toggleFullScreen() } }
         } else {
-            let side: CGFloat = model.fullScreen ? 620 : 420
             Artwork(track: track, pixels: 1200, radius: 20).aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: side, maxHeight: side).shadow(color: .black.opacity(0.35), radius: 24, y: 10)
                 .contentShape(Rectangle()).onTapGesture(count: 2) { model.toggleFullScreen() }
@@ -214,35 +234,35 @@ struct NowPlaying: View {
         }
     }
 
-    private func titles(_ track: Track?) -> some View {
+    private func titles(_ track: Track?, _ s: Sizes) -> some View {
         VStack(spacing: 4) {
-            Text(track?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
+            Text(track?.title ?? "").font(s.big ? .largeTitle.bold() : .title2.bold()).lineLimit(2).multilineTextAlignment(.center)
             Text(track?.artist ?? "")
-                .font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                .font(s.big ? .title2 : .title3).foregroundStyle(.secondary).lineLimit(1)
         }
         .foregroundStyle(cinema ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         .shadow(color: .black.opacity(cinema ? 0.8 : 0), radius: 6)
     }
 
-    private var controls: some View {
+    private func controls(_ s: Sizes) -> some View {
         VStack(spacing: 8) {
             Scrubber(clock: player.clock)
             ZStack {
-                Transport(size: 20)
+                Transport(size: s.big ? 24 : 20)
                 HStack {
-                    VolumeSlider().frame(width: 110)
+                    VolumeSlider().frame(width: s.big ? 160 : 110)
                     Spacer()
                     IconButton(symbol: "list.bullet", label: "A continuación", active: queueOpen) { queueOpen.toggle() }
                 }
             }
         }
-        .padding(16).frame(maxWidth: 640)
+        .padding(16).frame(maxWidth: s.controls)
         .background { if cinema { Color.clear.glass(22) } }
     }
 
-    private var queue: some View {
+    private func queue(_ s: Sizes) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("A continuación").font(.headline).padding([.top, .horizontal], 14)
+            Text("A continuación").font(s.big ? .title3.bold() : .headline).padding([.top, .horizontal], 14)
             if player.upNext.isEmpty {
                 Text("No hay nada más en la cola.").font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14)
             }
@@ -251,7 +271,7 @@ struct NowPlaying: View {
                     // Una misma canción puede estar dos veces en la cola, así que se cuenta por posición.
                     ForEach(Array(player.upNext.prefix(100).enumerated()), id: \.offset) { _, t in
                         HStack(spacing: 10) {
-                            Artwork(track: t, pixels: 120, radius: 6).frame(width: 36, height: 36)
+                            Artwork(track: t, pixels: 120, radius: 6).frame(width: s.big ? 46 : 36, height: s.big ? 46 : 36)
                             VStack(alignment: .leading) {
                                 Text(t.title).lineLimit(1)
                                 Text(t.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)

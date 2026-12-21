@@ -8,6 +8,7 @@ struct HomeScreen: View {
     @State private var turn = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
     @AppStorage("inicio.periodo") private var period: Taste.Period = .month
     @AppStorage("inicio.año") private var year = Taste.calendar.component(.year, from: Date())
+    @State private var width: CGFloat = 1040
 
     var body: some View {
         let new = library.tracks.sorted { $0.added > $1.added }
@@ -15,6 +16,8 @@ struct HomeScreen: View {
         let mix = Taste.weekMix(library.tracks, listening.plays)
         let top = Taste.top(library.tracks, listening.plays, period, year: year)
         let summary = Taste.summary(library.tracks, listening.plays, library.playlists, period, year: year)
+        // El ancho del contenido: en una pantalla panorámica cada bloque se reparte mejor.
+        let w = max(width - 40, 300), wide = w >= wideScreen
         VStack(alignment: .leading, spacing: 10) {
             ScreenHeader(title: "Inicio") { EmptyView() }
             if library.tracks.isEmpty {
@@ -23,10 +26,11 @@ struct HomeScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 30) {
                         section("Destacado para ti") {
-                            HStack(spacing: 16) { MixCard(tracks: mix); ChartsCard() }.frame(height: 230)
+                            HStack(spacing: 16) { MixCard(tracks: mix, covers: wide ? max(0, min(8, Int(((w - 16) / 2 - 640) / 116))) : 0); ChartsCard() }.frame(height: wide ? 260 : 230)
                         }
                         if !ideas.isEmpty { section("Para descubrir en YouTube Music", more: { turn += 1 }) {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) { ForEach(ideas) { IdeaCard(idea: $0) } }
+                            // En una panorámica, todas las ideas en una sola fila en vez de media fila vacía.
+                            LazyVGrid(columns: wide ? Array(repeating: GridItem(.flexible(), spacing: 14), count: min(ideas.count, max(1, Int((w + 14) / 264)))) : [GridItem(.adaptive(minimum: 230), spacing: 14)], spacing: 14) { ForEach(ideas) { IdeaCard(idea: $0) } }
                         } }
                         if !listening.plays.isEmpty {
                             VStack(alignment: .leading, spacing: 14) {
@@ -36,16 +40,17 @@ struct HomeScreen: View {
                                     if period == .year { Chips(items: Taste.years(listening.plays), selection: $year) { String($0) } }
                                     Chips(items: Taste.Period.allCases, selection: $period) { $0.rawValue }
                                 }
-                                TopList(rows: top, summary: summary, period: period, year: year)
-                                // Las demás cifras van en su propia pantalla: el Inicio queda ordenado.
-                                StatsEntry()
+                                TopList(rows: top, summary: summary, period: period, year: year, wide: wide)
+                                // Las demás cifras van en su propia pantalla: el Inicio queda ordenado. En una panorámica va al lado del top.
+                                if !wide { StatsEntry() }
                             }
                         }
                         section("Recién añadido") { TileRow(tracks: new) }
-                        if !library.playlists.isEmpty { section("Tus listas") { PlaylistRow() } }
+                        if !library.playlists.isEmpty { section("Tus listas") { PlaylistRow(width: w) } }
                     }
                     .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 16)
                 }
+                .measureWidth($width)
             }
         }
     }
@@ -61,12 +66,17 @@ struct HomeScreen: View {
     }
 }
 
+/// Cuántas carátulas caben en una fila: en una pantalla panorámica, algo más grandes para que no queden diminutas.
+private func tileCount(_ width: CGFloat) -> Int {
+    max(2, Int((width + 16) / ((width >= wideScreen ? 190 : 140) + 16)))
+}
+
 /// Una sola fila con las que quepan, sin desplazar a los lados: ese gesto ya es ir atrás y adelante.
 private struct TileRow: View {
     let tracks: [Track]
     @State private var width: CGFloat = 800
     var body: some View {
-        let n = max(2, Int((width + 16) / (140 + 16))), side = max((width - CGFloat(n - 1) * 16) / CGFloat(n), 10)
+        let n = tileCount(width), side = max((width - CGFloat(n - 1) * 16) / CGFloat(n), 10)
         // La fila va encima de un hueco que no depende de ella: si contara para el ancho, al encoger la ventana empujaría todo hacia fuera.
         Color.clear.frame(maxWidth: .infinity).frame(height: side + 48)
             .background { GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, new in width = new } } }
@@ -193,10 +203,13 @@ struct TidySection: View {
 /// «Tu mezcla de la semana»: lo que más escuchas con lo que tenías olvidado.
 private struct MixCard: View {
     let tracks: [Track]
+    /// En una pantalla panorámica, carátulas de la mezcla al lado para llenar la tarjeta.
+    var covers = 0
     @EnvironmentObject private var model: AppModel
     var body: some View {
+        let big = covers > 0
         HStack(spacing: 20) {
-            Mosaic(tracks: tracks, radius: 12, pixels: 300).frame(width: 170, height: 170).shadow(color: .black.opacity(0.35), radius: 12, y: 5)
+            Mosaic(tracks: tracks, radius: 12, pixels: 300).frame(width: big ? 200 : 170, height: big ? 200 : 170).shadow(color: .black.opacity(0.35), radius: 12, y: 5)
             VStack(alignment: .leading, spacing: 6) {
                 Text("TU BIBLIOTECA").font(.caption.bold()).foregroundStyle(Theme.sky)
                 Text("Tu mezcla de la semana").font(.title2.bold()).lineLimit(2)
@@ -206,7 +219,16 @@ private struct MixCard: View {
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(tracks.isEmpty).padding(.top, 6)
             }
+            .frame(maxWidth: big ? 340 : nil, alignment: .leading)
             Spacer(minLength: 0)
+            if big {
+                HStack(spacing: 12) {
+                    ForEach(Array(tracks.dropFirst(4).prefix(covers))) { t in
+                        Artwork(track: t, pixels: 240, radius: 10).frame(width: 104, height: 104).shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+                            .onTapGesture { model.play(t, in: tracks) }.help(t.title)
+                    }
+                }
+            }
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -242,11 +264,20 @@ private struct TopList: View {
     let summary: Taste.Summary
     let period: Taste.Period
     let year: Int
+    var wide = false
     var body: some View {
-        // Con la ventana estrecha, el resumen pasa debajo en vez de empujar hacia fuera.
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 20) { list.frame(minWidth: 460); SummaryCard(summary: summary, period: period, year: year).frame(width: 230) }
-            VStack(alignment: .leading, spacing: 14) { list; SummaryCard(summary: summary, period: period, year: year).frame(maxWidth: 360) }
+        if wide {
+            // Panorámica: al lado del top, el resumen y la entrada a tus estadísticas.
+            HStack(alignment: .top, spacing: 20) {
+                list
+                VStack(spacing: 14) { SummaryCard(summary: summary, period: period, year: year); StatsEntry() }.frame(width: 520)
+            }
+        } else {
+            // Con la ventana estrecha, el resumen pasa debajo en vez de empujar hacia fuera.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 20) { list.frame(minWidth: 460); SummaryCard(summary: summary, period: period, year: year).frame(width: 230) }
+                VStack(alignment: .leading, spacing: 14) { list; SummaryCard(summary: summary, period: period, year: year).frame(maxWidth: 360) }
+            }
         }
     }
 
@@ -288,8 +319,8 @@ private struct TopRow: View {
                 Text(row.track.title).fontWeight(.medium).lineLimit(1)
                 Text(row.track.artist.isEmpty ? row.track.album : row.track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(minWidth: 120, idealWidth: 260, maxWidth: 260, alignment: .leading)
-            ProgressView(value: Double(row.plays), total: Double(max(best, 1))).tint(Theme.sky).frame(minWidth: 40)
+            .frame(minWidth: 120, idealWidth: 260, maxWidth: 420, alignment: .leading)
+            ProgressView(value: Double(row.plays), total: Double(max(best, 1))).tint(Theme.sky).frame(minWidth: 40, maxWidth: .infinity)
             Text(row.plays == 1 ? "1 vez" : "\(row.plays) veces").font(.callout).foregroundStyle(.secondary).monospacedDigit().frame(width: 70, alignment: .trailing)
             move.frame(width: 60, alignment: .trailing)
         }
@@ -341,11 +372,13 @@ private struct SummaryCard: View {
 
 /// Tus listas, con su portada de cuatro carátulas.
 private struct PlaylistRow: View {
+    let width: CGFloat
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     var body: some View {
         let byID = Dictionary(library.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 200), spacing: 16)], alignment: .leading, spacing: 16) {
+        // Las mismas columnas que «Recién añadido»: llenan todo el ancho, sin huecos entre portadas.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: tileCount(width)), alignment: .leading, spacing: 16) {
             ForEach(library.playlists) { list in
                 let items = list.items.compactMap { byID[$0] }
                 Button { model.screen = .playlist(list.id) } label: {

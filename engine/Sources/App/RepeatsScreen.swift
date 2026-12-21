@@ -14,7 +14,8 @@ struct RepeatsScreen: View {
                            text: "Ninguna canción se parece a otra en nombre, artista y duración, ni salen del mismo vídeo de YouTube.")
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 14) {
+                    // Una columna en un portátil; en pantallas anchas, varias, para no estirar cada tarjeta de lado a lado.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 760), spacing: 14, alignment: .top)], spacing: 14) {
                         ForEach(groups) { RepeatCard(group: $0, repeats: repeats) }
                     }
                     .padding(.horizontal, 20).padding(.vertical, 8)

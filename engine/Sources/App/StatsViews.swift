@@ -21,6 +21,30 @@ enum Fmt {
     static func count(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
 }
 
+/// El ancho útil de la pantalla de estadísticas: en una panorámica caben más columnas.
+private struct StatsWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 1000 }
+extension EnvironmentValues {
+    var statsWidth: CGFloat {
+        get { self[StatsWidthKey.self] }
+        set { self[StatsWidthKey.self] = newValue }
+    }
+}
+
+/// A partir de aquí la pantalla es «panorámica»: se reparte en más columnas.
+let wideScreen: CGFloat = 1800
+
+extension View {
+    /// Apunta en `width` el ancho que tiene esta vista, y lo va cambiando con la ventana.
+    func measureWidth(_ width: Binding<CGFloat>) -> some View {
+        background { GeometryReader { g in Color.clear.onAppear { width.wrappedValue = g.size.width }.onChange(of: g.size.width) { _, new in width.wrappedValue = new } } }
+    }
+}
+
+/// Las listas largas: una columna en un portátil; dos o tres, de izquierda a derecha, en una panorámica.
+private func listColumns(_ w: CGFloat) -> [GridItem] {
+    Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: w >= 2600 ? 3 : w >= 1700 ? 2 : 1)
+}
+
 /// Las partes de «Tus estadísticas». Cada bloque se abre en grande en su propia pantalla, dentro del Inicio.
 enum StatsPage: Hashable {
     case all, songs, artists, time, when, discoveries, winners, year(Int)
@@ -106,6 +130,7 @@ struct StatsScreen: View {
     @EnvironmentObject private var listening: Listening
     @AppStorage("inicio.periodo") private var period: Taste.Period = .month
     @AppStorage("inicio.año") private var year = Taste.calendar.component(.year, from: Date())
+    @State private var width: CGFloat = 1040
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -124,7 +149,9 @@ struct StatsScreen: View {
                     }
                 }
                 .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 20)
+                .environment(\.statsWidth, max(width - 40, 300))
             }
+            .measureWidth($width)
         }
     }
 
@@ -281,7 +308,8 @@ private struct Panel<Content: View>: View {
             content
         }
         .padding(18)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        // Puestos uno al lado de otro, todos igual de altos.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(LinearGradient(colors: [color.opacity(0.12), .primary.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -310,7 +338,7 @@ private struct StatCard: View {
             Text(value).font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.6)
             Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
-        .padding(16).frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+        .padding(16).frame(maxWidth: .infinity, minHeight: 148, maxHeight: .infinity, alignment: .topLeading)
         .background {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(LinearGradient(colors: [color.opacity(hover ? 0.30 : 0.20), color.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -352,11 +380,13 @@ private struct SongLine: View {
                 Text(track.title).fontWeight(.medium).lineLimit(1)
                 Text(note ?? (track.artist.isEmpty ? track.album : track.artist)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(minWidth: 120, maxWidth: 320, alignment: .leading)
-            Spacer(minLength: 8)
+            .frame(minWidth: 120, maxWidth: 460, alignment: .leading)
+            // La barra llena lo que sobra: en una fila muy ancha no queda un hueco en medio.
             if let plays {
-                ProgressView(value: Double(plays), total: Double(max(best, 1))).tint(color).frame(minWidth: 40, maxWidth: 220)
+                ProgressView(value: Double(plays), total: Double(max(best, 1))).tint(color).frame(minWidth: 40, maxWidth: .infinity).padding(.leading, 8)
                 Text(Fmt.count(plays, "vez", "veces")).font(.callout).foregroundStyle(.secondary).monospacedDigit().frame(width: 72, alignment: .trailing)
+            } else {
+                Spacer(minLength: 8)
             }
         }
         .padding(.vertical, 6).padding(.horizontal, 8)
@@ -390,9 +420,8 @@ private struct ArtistLine: View {
                 Text(artist.name).fontWeight(.semibold).lineLimit(1)
                 Text("Sobre todo «\(artist.track.title)»").font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(minWidth: 120, maxWidth: 320, alignment: .leading)
-            Spacer(minLength: 8)
-            ProgressView(value: Double(artist.plays), total: Double(max(best, 1))).tint(StatColor.artists).frame(minWidth: 40, maxWidth: 220)
+            .frame(minWidth: 120, maxWidth: 460, alignment: .leading)
+            ProgressView(value: Double(artist.plays), total: Double(max(best, 1))).tint(StatColor.artists).frame(minWidth: 40, maxWidth: .infinity).padding(.leading, 8)
             Text(Fmt.count(artist.plays, "vez", "veces")).font(.callout).foregroundStyle(.secondary).monospacedDigit().frame(width: 72, alignment: .trailing)
         }
         .padding(.vertical, 6).padding(.horizontal, 8)
@@ -410,8 +439,10 @@ private struct ArtistLine: View {
 private struct BarsChart: View {
     let bars: [StatBar], color: Color, unit: String
     var height: CGFloat = 220
+    @Environment(\.statsWidth) private var w
     var body: some View {
-        let step = bars.count > 24 ? 5 : bars.count > 12 ? 3 : 1
+        // Si hay mucho ancho, caben todas las etiquetas y la gráfica crece algo hacia arriba.
+        let step = bars.count > (w >= wideScreen ? 48 : 24) ? 5 : bars.count > (w >= wideScreen ? 24 : 12) ? 3 : 1
         let shown = bars.enumerated().filter { $0.offset % step == 0 }.map(\.element.label)
         Chart(bars) { b in
             BarMark(x: .value("Cuándo", b.label), y: .value(unit, b.value))
@@ -420,7 +451,7 @@ private struct BarsChart: View {
         }
         .chartXAxis { AxisMarks(values: shown) { _ in AxisValueLabel() } }
         .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(.primary.opacity(0.08)); AxisValueLabel() } }
-        .frame(height: height)
+        .frame(height: w >= wideScreen ? height * 1.25 : height)
     }
 }
 
@@ -429,13 +460,15 @@ private struct WinnerHero: View {
     let winner: Taste.Winner
     var open: (() -> Void)? = nil
     @EnvironmentObject private var model: AppModel
+    @Environment(\.statsWidth) private var w
     var body: some View {
+        let big = w >= wideScreen
         HStack(spacing: 24) {
-            Artwork(track: winner.track, pixels: 400, radius: 16).frame(width: 156, height: 156)
+            Artwork(track: winner.track, pixels: 500, radius: 16).frame(width: big ? 210 : 156, height: big ? 210 : 156)
                 .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
             VStack(alignment: .leading, spacing: 6) {
                 Label("GANADORA DE LA SEMANA", systemImage: "trophy.fill").font(.caption.bold()).foregroundStyle(Theme.warning)
-                Text(winner.track.title).font(.system(size: 30, weight: .heavy)).lineLimit(2)
+                Text(winner.track.title).font(.system(size: big ? 40 : 30, weight: .heavy)).lineLimit(2)
                 if !winner.track.artist.isEmpty { Text(winner.track.artist).font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
                 Text("\(Fmt.count(winner.plays, "vez", "veces")) esta semana").font(.callout).foregroundStyle(.white.opacity(0.7))
                 HStack(spacing: 10) {
@@ -460,9 +493,9 @@ private struct WinnerHero: View {
         }
         .foregroundStyle(.white)
         .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(alignment: .trailing) {
-            Image(systemName: "trophy.fill").font(.system(size: 150)).foregroundStyle(.white.opacity(0.09))
+            Image(systemName: "trophy.fill").font(.system(size: big ? 200 : 150)).foregroundStyle(.white.opacity(0.09))
                 .rotationEffect(.degrees(-12)).offset(x: 10, y: 20).accessibilityHidden(true)
         }
         .background(LinearGradient(colors: [Color(red: 0.96, green: 0.58, blue: 0.10), Color(red: 0.82, green: 0.24, blue: 0.30), Color(red: 0.36, green: 0.11, blue: 0.42)],
@@ -479,6 +512,7 @@ private struct Overview: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
 
     var body: some View {
         let s = Taste.stats(library.tracks, listening.plays, period, year: year)
@@ -487,40 +521,62 @@ private struct Overview: View {
         let artists = StatsData.artists(library.tracks, listening.plays, period, year: year)
         let winner = Taste.winner(library.tracks, listening.plays)
         let now = period != .year || year == Taste.calendar.component(.year, from: Date())
+        let cards = 4 + [s.part != nil, !s.discoveries.isEmpty, s.loop != nil, !artists.isEmpty].filter { $0 }.count
         VStack(alignment: .leading, spacing: 22) {
-            if let winner { WinnerHero(winner: winner) { model.screen = .stats(.winners) } }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
-                StatCard(symbol: "clock.fill", label: "Tiempo escuchando", value: Fmt.time(s.seconds), note: "En total, \(Fmt.time(ever.seconds))", color: StatColor.time) { model.screen = .stats(.time) }
-                StatCard(symbol: "play.fill", label: "Escuchas", value: "\(s.plays)", note: "\(ever.plays) en total", color: StatColor.plays) { model.screen = .stats(.time) }
-                StatCard(symbol: "music.note.list", label: "Canciones distintas", value: "\(s.songs)", note: "\(Fmt.count(ever.songs, "canción", "canciones")) en total", color: StatColor.songs) { model.screen = .stats(.songs) }
-                StatCard(symbol: "flame.fill", label: now ? "Racha" : "Mejor racha", value: Fmt.count(now ? s.streak : s.bestStreak, "día seguido", "días seguidos"),
-                         note: now ? "Récord: \(Fmt.count(max(s.bestStreak, s.streak), "día", "días"))" : "Días seguidos escuchando", color: StatColor.streak) { model.screen = .stats(.time) }
-                if let part = s.part {
-                    StatCard(symbol: "sun.horizon.fill", label: "Cuándo escuchas", value: part.rawValue, note: s.weekday.map { "Sobre todo \(Fmt.weekdays($0))" } ?? "", color: StatColor.when) { model.screen = .stats(.when) }
+            if w >= wideScreen, let winner {
+                // Panorámica: la ganadora a la izquierda y las cifras a su lado, en dos filas.
+                HStack(alignment: .top, spacing: 14) {
+                    WinnerHero(winner: winner) { model.screen = .stats(.winners) }.frame(width: (w - 14) * 0.42)
+                    numbers(s, ever, artists, now, columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: max(2, (cards + 1) / 2)))
                 }
-                if !s.discoveries.isEmpty {
-                    StatCard(symbol: "sparkles", label: "Descubrimientos", value: Fmt.count(s.discoveries.count, "canción nueva", "canciones nuevas"), note: "La última: \(s.discoveries[0].title)", color: StatColor.discoveries) { model.screen = .stats(.discoveries) }
-                }
-                if let loop = s.loop {
-                    StatCard(symbol: "repeat", label: "En bucle", value: "\(loop.times) veces en un día", note: "\(loop.track.title), el \(Fmt.day(loop.day))", color: StatColor.loop) { model.play(loop.track, in: [loop.track]) }
-                }
-                if let artist = artists.first {
-                    StatCard(symbol: "music.mic", label: "Tu artista", value: artist.name, note: Fmt.count(artist.plays, "escucha", "escuchas"), color: StatColor.artists) { model.screen = .stats(.artists) }
-                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                if let winner { WinnerHero(winner: winner) { model.screen = .stats(.winners) } }
+                numbers(s, ever, artists, now, columns: [GridItem(.adaptive(minimum: 200), spacing: 14)])
             }
             if s.plays == 0 {
                 Text("\(StatsData.when(period, year)) aún no has escuchado nada.").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 80)
+            } else if w >= 1900 {
+                // Con mucho ancho, una tercera columna: los minutos de música del periodo.
+                HStack(alignment: .top, spacing: 14) { songs(top); artistsPanel(artists); minutes }.fixedSize(horizontal: false, vertical: true)
+            } else if w >= 820 {
+                HStack(alignment: .top, spacing: 14) { songs(top); artistsPanel(artists) }.fixedSize(horizontal: false, vertical: true)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 14) { songs(top); artistsPanel(artists) }.frame(minWidth: 820)
-                    VStack(spacing: 14) { songs(top); artistsPanel(artists) }
-                }
+                VStack(spacing: 14) { songs(top); artistsPanel(artists) }
             }
             if period == .year, top.first != nil || !s.artists.isEmpty {
                 Button { model.screen = .stats(.year(year)) } label: { YearCard(year: year, song: top.first?.track, artists: s.artists).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Ver tu \(String(year)) en grande")
             }
             YearsRow()
+        }
+    }
+
+    private var minutes: some View {
+        Panel(title: "Minutos de música", symbol: "chart.bar.fill", color: StatColor.time, open: { model.screen = .stats(.time) }) {
+            BarsChart(bars: StatsData.timeline(library.tracks, listening.plays, period, year: year), color: StatColor.time, unit: "Minutos", height: 230)
+        }
+    }
+
+    private func numbers(_ s: Taste.Stats, _ ever: Taste.Stats, _ artists: [StatsData.Artist], _ now: Bool, columns: [GridItem]) -> some View {
+        LazyVGrid(columns: columns, spacing: 14) {
+            StatCard(symbol: "clock.fill", label: "Tiempo escuchando", value: Fmt.time(s.seconds), note: "En total, \(Fmt.time(ever.seconds))", color: StatColor.time) { model.screen = .stats(.time) }
+            StatCard(symbol: "play.fill", label: "Escuchas", value: "\(s.plays)", note: "\(ever.plays) en total", color: StatColor.plays) { model.screen = .stats(.time) }
+            StatCard(symbol: "music.note.list", label: "Canciones distintas", value: "\(s.songs)", note: "\(Fmt.count(ever.songs, "canción", "canciones")) en total", color: StatColor.songs) { model.screen = .stats(.songs) }
+            StatCard(symbol: "flame.fill", label: now ? "Racha" : "Mejor racha", value: Fmt.count(now ? s.streak : s.bestStreak, "día seguido", "días seguidos"),
+                     note: now ? "Récord: \(Fmt.count(max(s.bestStreak, s.streak), "día", "días"))" : "Días seguidos escuchando", color: StatColor.streak) { model.screen = .stats(.time) }
+            if let part = s.part {
+                StatCard(symbol: "sun.horizon.fill", label: "Cuándo escuchas", value: part.rawValue, note: s.weekday.map { "Sobre todo \(Fmt.weekdays($0))" } ?? "", color: StatColor.when) { model.screen = .stats(.when) }
+            }
+            if !s.discoveries.isEmpty {
+                StatCard(symbol: "sparkles", label: "Descubrimientos", value: Fmt.count(s.discoveries.count, "canción nueva", "canciones nuevas"), note: "La última: \(s.discoveries[0].title)", color: StatColor.discoveries) { model.screen = .stats(.discoveries) }
+            }
+            if let loop = s.loop {
+                StatCard(symbol: "repeat", label: "En bucle", value: "\(loop.times) veces en un día", note: "\(loop.track.title), el \(Fmt.day(loop.day))", color: StatColor.loop) { model.play(loop.track, in: [loop.track]) }
+            }
+            if let artist = artists.first {
+                StatCard(symbol: "music.mic", label: "Tu artista", value: artist.name, note: Fmt.count(artist.plays, "escucha", "escuchas"), color: StatColor.artists) { model.screen = .stats(.artists) }
+            }
         }
     }
 
@@ -548,10 +604,11 @@ private struct YearsRow: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Tus años").font(.title3.bold())
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: w >= wideScreen ? 260 : 200), spacing: 14)], spacing: 14) {
                 ForEach(Taste.years(listening.plays), id: \.self) { y in
                     let s = Taste.stats(library.tracks, listening.plays, .year, year: y)
                     let first = Taste.top(library.tracks, listening.plays, .year, year: y, limit: 1).first?.track
@@ -592,11 +649,12 @@ private struct SongsPage: View {
     let period: Taste.Period, year: Int
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let top = Taste.top(library.tracks, listening.plays, period, year: year, limit: 500)
         Panel(title: Fmt.count(top.count, "canción", "canciones"), symbol: "music.note", color: StatColor.songs) {
             if top.isEmpty { Text("Aún no hay escuchas.").foregroundStyle(.secondary) }
-            LazyVStack(spacing: 2) {
+            LazyVGrid(columns: listColumns(w), spacing: 2) {
                 ForEach(Array(top.enumerated()), id: \.element.id) { i, r in
                     SongLine(rank: i + 1, track: r.track, plays: r.plays, best: top.first?.plays ?? 1, color: StatColor.songs, list: top.map(\.track))
                 }
@@ -609,6 +667,7 @@ private struct ArtistsPage: View {
     let period: Taste.Period, year: Int
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let all = StatsData.artists(library.tracks, listening.plays, period, year: year)
         VStack(alignment: .leading, spacing: 16) {
@@ -618,7 +677,7 @@ private struct ArtistsPage: View {
             }
             Panel(title: Fmt.count(all.count, "artista", "artistas"), symbol: "music.mic", color: StatColor.artists) {
                 if all.isEmpty { Text("Aún no hay escuchas.").foregroundStyle(.secondary) }
-                LazyVStack(spacing: 2) {
+                LazyVGrid(columns: listColumns(w), spacing: 2) {
                     ForEach(Array(all.enumerated()), id: \.element.id) { i, a in ArtistLine(rank: i + 1, artist: a, best: all.first?.plays ?? 1) }
                 }
             }
@@ -630,23 +689,28 @@ private struct TimePage: View {
     let period: Taste.Period, year: Int
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let s = Taste.stats(library.tracks, listening.plays, period, year: year)
         let bars = StatsData.timeline(library.tracks, listening.plays, period, year: year)
         let busiest = bars.max { $0.value < $1.value }
-        VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
-                StatCard(symbol: "clock.fill", label: "Tiempo escuchando", value: Fmt.time(s.seconds), note: StatsData.when(period, year), color: StatColor.time)
-                StatCard(symbol: "play.fill", label: "Escuchas", value: "\(s.plays)", note: Fmt.count(s.songs, "canción distinta", "canciones distintas"), color: StatColor.plays)
-                StatCard(symbol: "flame.fill", label: "Racha ahora", value: Fmt.count(s.streak, "día seguido", "días seguidos"), note: "Hasta hoy", color: StatColor.streak)
-                StatCard(symbol: "trophy.fill", label: "Mejor racha", value: Fmt.count(s.bestStreak, "día", "días"), note: StatsData.when(period, year), color: StatColor.winner)
+        let cards = LazyVGrid(columns: w >= wideScreen ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)] : [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
+            StatCard(symbol: "clock.fill", label: "Tiempo escuchando", value: Fmt.time(s.seconds), note: StatsData.when(period, year), color: StatColor.time)
+            StatCard(symbol: "play.fill", label: "Escuchas", value: "\(s.plays)", note: Fmt.count(s.songs, "canción distinta", "canciones distintas"), color: StatColor.plays)
+            StatCard(symbol: "flame.fill", label: "Racha ahora", value: Fmt.count(s.streak, "día seguido", "días seguidos"), note: "Hasta hoy", color: StatColor.streak)
+            StatCard(symbol: "trophy.fill", label: "Mejor racha", value: Fmt.count(s.bestStreak, "día", "días"), note: StatsData.when(period, year), color: StatColor.winner)
+        }
+        let chart = Panel(title: "Minutos de música", symbol: "chart.bar.fill", color: StatColor.time) {
+            if let busiest, busiest.value > 0 {
+                Text("Lo que más: \(busiest.label), con \(Fmt.time(busiest.value * 60)).").font(.callout).foregroundStyle(.secondary)
             }
-            Panel(title: "Minutos de música", symbol: "chart.bar.fill", color: StatColor.time) {
-                if let busiest, busiest.value > 0 {
-                    Text("Lo que más: \(busiest.label), con \(Fmt.time(busiest.value * 60)).").font(.callout).foregroundStyle(.secondary)
-                }
-                BarsChart(bars: bars, color: StatColor.time, unit: "Minutos", height: 260)
-            }
+            BarsChart(bars: bars, color: StatColor.time, unit: "Minutos", height: 260)
+        }
+        if w >= wideScreen {
+            // Panorámica: las cifras en un cuadro de dos por dos y la gráfica a su lado.
+            HStack(alignment: .top, spacing: 14) { cards.frame(width: min(760, w * 0.3)); chart }.fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 16) { cards; chart }
         }
     }
 }
@@ -655,21 +719,40 @@ private struct WhenPage: View {
     let period: Taste.Period, year: Int
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let s = Taste.stats(library.tracks, listening.plays, period, year: year)
         let c = StatsData.clock(listening.plays, period, year: year)
         VStack(alignment: .leading, spacing: 16) {
             if c.hours.allSatisfy({ $0.value == 0 }) {
                 Text("\(StatsData.when(period, year)) no hay escuchas con su hora apuntada.").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
-                    if let part = s.part { StatCard(symbol: "sun.horizon.fill", label: "Cuándo escuchas", value: part.rawValue, note: "La parte del día con más música", color: StatColor.when) }
-                    if let day = s.weekday { StatCard(symbol: "calendar", label: "Tu día", value: Fmt.weekdays(day).capitalized, note: "El día de la semana con más escuchas", color: StatColor.plays) }
+            } else if w >= wideScreen {
+                // Panorámica: las dos cifras en una columna y las dos gráficas a su lado, todo en una fila.
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(spacing: 14) { part(s); day(s) }.frame(width: 320)
+                    hours(c.hours)
+                    days(c.days).frame(width: w * 0.3)
                 }
-                Panel(title: "A qué hora", symbol: "clock.fill", color: StatColor.when) { BarsChart(bars: c.hours, color: StatColor.when, unit: "Escuchas") }
-                Panel(title: "Qué día de la semana", symbol: "calendar", color: StatColor.plays) { BarsChart(bars: c.days, color: StatColor.plays, unit: "Escuchas", height: 180) }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) { part(s); day(s) }
+                hours(c.hours)
+                days(c.days)
             }
         }
+    }
+
+    @ViewBuilder private func part(_ s: Taste.Stats) -> some View {
+        if let part = s.part { StatCard(symbol: "sun.horizon.fill", label: "Cuándo escuchas", value: part.rawValue, note: "La parte del día con más música", color: StatColor.when) }
+    }
+    @ViewBuilder private func day(_ s: Taste.Stats) -> some View {
+        if let day = s.weekday { StatCard(symbol: "calendar", label: "Tu día", value: Fmt.weekdays(day).capitalized, note: "El día de la semana con más escuchas", color: StatColor.plays) }
+    }
+    private func hours(_ bars: [StatBar]) -> some View {
+        Panel(title: "A qué hora", symbol: "clock.fill", color: StatColor.when) { BarsChart(bars: bars, color: StatColor.when, unit: "Escuchas") }
+    }
+    private func days(_ bars: [StatBar]) -> some View {
+        Panel(title: "Qué día de la semana", symbol: "calendar", color: StatColor.plays) { BarsChart(bars: bars, color: StatColor.plays, unit: "Escuchas", height: 180) }
     }
 }
 
@@ -677,11 +760,12 @@ private struct DiscoveriesPage: View {
     let period: Taste.Period, year: Int
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let found = Taste.stats(library.tracks, listening.plays, period, year: year).discoveries
         Panel(title: Fmt.count(found.count, "canción nueva", "canciones nuevas"), symbol: "sparkles", color: StatColor.discoveries) {
             if found.isEmpty { Text("\(StatsData.when(period, year)) no has descubierto canciones.").foregroundStyle(.secondary) }
-            LazyVStack(spacing: 2) {
+            LazyVGrid(columns: listColumns(w), spacing: 2) {
                 ForEach(found) { t in
                     let first = Taste.firstHeard(listening.plays[t.id]).map { "Primera vez el \(Fmt.day($0, year: true))" }
                     SongLine(track: t, note: [t.artist.isEmpty ? nil : t.artist, first].compactMap { $0 }.joined(separator: " · "), color: StatColor.discoveries, list: found)
@@ -695,6 +779,7 @@ private struct WinnersPage: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let winner = Taste.winner(library.tracks, listening.plays)
         let past = Taste.winners(library.tracks, listening.plays, weeks: 52)
@@ -702,7 +787,7 @@ private struct WinnersPage: View {
             if let winner { WinnerHero(winner: winner) }
             if !past.isEmpty {
                 Text("Semanas anteriores").font(.title3.bold())
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: w >= wideScreen ? 300 : 240), spacing: 14)], spacing: 14) {
                     ForEach(past) { w in WinnerTile(winner: w, list: past.map(\.track)) }
                 }
             }
@@ -750,6 +835,7 @@ private struct YearPage: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var listening: Listening
+    @Environment(\.statsWidth) private var w
     var body: some View {
         let s = Taste.stats(library.tracks, listening.plays, .year, year: year)
         let top = Taste.top(library.tracks, listening.plays, .year, year: year, limit: 20)
@@ -759,18 +845,27 @@ private struct YearPage: View {
                 Text("Aún no hay escuchas en \(String(year)).").foregroundStyle(.secondary)
             } else {
                 YearCard(year: year, song: top.first?.track, artists: s.artists)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
+                let wide = w >= wideScreen
+                let cards = LazyVGrid(columns: wide ? Array(repeating: GridItem(.flexible(), spacing: 14), count: 3) : [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
                     StatCard(symbol: "clock.fill", label: "Tiempo escuchando", value: Fmt.time(s.seconds), note: Fmt.count(s.plays, "escucha", "escuchas"), color: StatColor.time)
                     StatCard(symbol: "music.note.list", label: "Canciones distintas", value: "\(s.songs)", note: Fmt.count(s.discoveries.count, "descubrimiento", "descubrimientos"), color: StatColor.songs)
                     StatCard(symbol: "flame.fill", label: "Mejor racha", value: Fmt.count(s.bestStreak, "día seguido", "días seguidos"), note: "Escuchando sin fallar un día", color: StatColor.streak)
                     if let part = s.part { StatCard(symbol: "sun.horizon.fill", label: "Cuándo escuchabas", value: part.rawValue, note: s.weekday.map { "Sobre todo \(Fmt.weekdays($0))" } ?? "", color: StatColor.when) }
                     if let loop = s.loop { StatCard(symbol: "repeat", label: "En bucle", value: "\(loop.times) veces en un día", note: "\(loop.track.title), el \(Fmt.day(loop.day))", color: StatColor.loop) }
                 }
-                Panel(title: "Minutos de música, mes a mes", symbol: "chart.bar.fill", color: StatColor.time) {
+                let chart = Panel(title: "Minutos de música, mes a mes", symbol: "chart.bar.fill", color: StatColor.time) {
                     BarsChart(bars: StatsData.timeline(library.tracks, listening.plays, .year, year: year), color: StatColor.time, unit: "Minutos")
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 14) { songs(top); artistsPanel(artists) }.frame(minWidth: 820)
+                if wide {
+                    // Panorámica: las cifras y la gráfica del año en la misma fila.
+                    HStack(alignment: .top, spacing: 14) { cards.frame(width: w * 0.45); chart }.fixedSize(horizontal: false, vertical: true)
+                } else {
+                    cards
+                    chart
+                }
+                if w >= 820 {
+                    HStack(alignment: .top, spacing: 14) { songs(top); artistsPanel(artists) }.fixedSize(horizontal: false, vertical: true)
+                } else {
                     VStack(spacing: 14) { songs(top); artistsPanel(artists) }
                 }
             }
@@ -826,7 +921,8 @@ struct YearCard: View {
                         }
                     }
                 }
-                .frame(width: 240)
+                // Más ancho si hay sitio, para que no quede un hueco grande en medio.
+                .frame(minWidth: 240, maxWidth: 420)
             }
         }
         .foregroundStyle(.white)
