@@ -551,7 +551,7 @@ struct PlaylistScreen: View {
                 ScreenHeader(title: playlist.name, subtitle: countText(list), rename: { model.rename(playlist) }, cover: all) {
                     FilterField(prompt: "Buscar en la lista", text: $filter)
                     Button {
-                        DJMode.shared.start(playlist.name, tracks: all, player: player)
+                        DJMode.shared.request(playlist.name, tracks: all, player: player)
                     } label: { Label("Modo DJ", systemImage: "opticaldisc.fill") }
                         .disabled(!all.contains { $0.kind == .music })
                         .help("Ordena la lista por ritmo y tono y la mezcla sola, sin cortes")

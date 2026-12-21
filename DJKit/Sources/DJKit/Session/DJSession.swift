@@ -38,7 +38,14 @@ public final class DJSession: ObservableObject {
     }
 
     /// Arranca el modo DJ con los archivos de una lista.
-    public func start(with urls: [URL], options: SetPlanner.Options = .init()) {
+    /// - Parameter style: el ambiente y los efectos elegidos; cambian el orden y cómo se mezcla.
+    public func start(with urls: [URL], options: SetPlanner.Options = .init(), style: DJStyle? = nil) {
+        var options = options
+        if let style {
+            options.energyArc = style.energyArc
+            if style.longMixes { options.preferredTransitionBeats = 32 }
+            engine.style = style
+        }
         stop()
         guard !urls.isEmpty else { phase = .failed("La lista está vacía"); return }
         phase = .analyzing(done: 0, total: urls.count)

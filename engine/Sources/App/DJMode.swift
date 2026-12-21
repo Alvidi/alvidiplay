@@ -10,9 +10,14 @@ final class DJMode: ObservableObject {
     @Published private(set) var session: DJSession?
     @Published private(set) var listName = ""
     private var titles: [URL: String] = [:]
+    private var byURL: [URL: Track] = [:]
     private var watching: AnyCancellable?
     private var relay: AnyCancellable?
     private var feeding: AnyCancellable?
+    private var changes: AnyCancellable?
+    /// Tras una mezcla, unos segundos: «Ahora: …».
+    @Published private(set) var flash: TrackAnalysis?
+    private var flashTask: Task<Void, Never>?
 
     /// Lo poco que necesita la onda de detrás del reproductor: qué suena en el DJ y si suena.
     /// Aparte del resto para que la onda no se redibuje con cada avance del reloj del DJ.
@@ -27,13 +32,40 @@ final class DJMode: ObservableObject {
 
     var active: Bool { session != nil }
 
+    /// Lo que se va a pinchar mientras se elige el ambiente (la hoja «¿Qué te apetece?»).
+    struct Request: Identifiable {
+        let id = UUID()
+        let name: String
+        let tracks: [Track]
+        let player: Player
+    }
+    @Published var asking: Request?
+
+    /// Lo último que se eligió, para tenerlo ya marcado la próxima vez.
+    nonisolated static var lastStyle: DJStyle {
+        get { UserDefaults.standard.data(forKey: "estiloDJ").flatMap { try? JSONDecoder().decode(DJStyle.self, from: $0) } ?? .preset(.mixed) }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "estiloDJ") }
+    }
+
+    /// Antes de empezar, se pregunta qué apetece.
+    func request(_ name: String, tracks: [Track], player: Player) {
+        guard tracks.contains(where: { $0.kind == .music }) else { return }
+        asking = Request(name: name, tracks: tracks, player: player)
+    }
+
+    func begin(_ r: Request, style: DJStyle) {
+        Self.lastStyle = style
+        asking = nil
+        start(r.name, tracks: r.tracks, player: r.player, style: style)
+    }
+
     static var cacheFolder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("AlvidiPlay/DJCache", isDirectory: true)
     }
 
-    func start(_ name: String, tracks: [Track], player: Player) {
+    func start(_ name: String, tracks: [Track], player: Player, style: DJStyle = DJMode.lastStyle) {
         let music = tracks.filter { $0.kind == .music }
         guard !music.isEmpty else { return }
         player.pause()
@@ -41,6 +73,7 @@ final class DJMode: ObservableObject {
         try? FileManager.default.createDirectory(at: Self.cacheFolder, withIntermediateDirectories: true)
         let session = DJSession(cacheDirectory: Self.cacheFolder)
         titles = Dictionary(music.map { ($0.url.standardizedFileURL, $0.title) }, uniquingKeysWith: { a, _ in a })
+        byURL = Dictionary(music.map { ($0.url.standardizedFileURL, $0) }, uniquingKeysWith: { a, _ in a })
         listName = name
         relay = session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // Si el usuario da al play normal, el DJ se calla.
@@ -52,17 +85,20 @@ final class DJMode: ObservableObject {
                 if wave.url != url { wave.url = url }
                 if wave.playing != playing { wave.playing = playing }
             }
+        changes = session.engine.trackChanged.filter { $0.reason == .mixed || $0.reason == .skipped }
+            .receive(on: RunLoop.main)
+            .sink { [weak self] change in self?.show(change.track) }
         self.session = session
         // Aleatorio: cada vez otro orden, pero siempre enlazando por ritmo y tono.
-        session.start(with: music.map(\.url), options: .init(shuffleSeed: UInt64.random(in: 1...UInt64.max)))
+        session.start(with: music.map(\.url), options: .init(shuffleSeed: UInt64.random(in: 1...UInt64.max)), style: style)
     }
 
     /// El botón de la barra: entra con lo que suena (o con toda la música) y, si ya está, sale.
     func toggle(player: Player, library: Library) {
         if active { stop(); return }
         let queue = player.queue.filter { $0.kind == .music }
-        if !queue.isEmpty { start("Lo que suena", tracks: queue, player: player) }
-        else { start("Toda la música", tracks: library.music, player: player) }
+        if !queue.isEmpty { request("Lo que suena", tracks: queue, player: player) }
+        else { request("Toda la música", tracks: library.music, player: player) }
     }
 
     /// Dónde va el pulso: 0 justo en el golpe, hasta 1 antes del siguiente. nil si no hay ritmo.
@@ -79,11 +115,38 @@ final class DJMode: ObservableObject {
         watching = nil
         relay = nil
         feeding = nil
+        changes = nil
+        flashTask?.cancel()
+        flash = nil
         wave.url = nil
         wave.playing = false
     }
 
     func skip() { session?.engine.skipToNext() }
+
+    private func show(_ track: TrackAnalysis) {
+        flashTask?.cancel()
+        flash = track
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { self?.flash = nil }
+        }
+    }
+
+    /// La canción de la biblioteca que suena en el DJ (para la carátula y el artista).
+    var currentTrack: Track? { current.flatMap { byURL[$0.fileURL.standardizedFileURL] } }
+
+    var playing: Bool { session?.engine.isPlaying ?? false }
+    func togglePause() {
+        guard let engine = session?.engine else { return }
+        if engine.isPlaying { engine.pause() } else { engine.play() }
+    }
+
+    var mix: DJMixStatus { session?.engine.mix ?? DJMixStatus() }
+    func track(_ index: Int?) -> TrackAnalysis? {
+        guard let index, let set = session?.set, set.tracks.indices.contains(index) else { return nil }
+        return set.tracks[index]
+    }
 
     func title(_ a: TrackAnalysis?) -> String {
         guard let a else { return "" }
@@ -117,7 +180,8 @@ final class DJMode: ObservableObject {
     }
 }
 
-/// Barra compacta del DJ: qué hace, qué suena, qué viene, y saltar o salir.
+/// Barra del DJ, al estilo de la mezcla automática de Apple Music: qué viene y cuándo,
+/// la mezcla en marcha con su avance, y quién ha entrado al acabar.
 struct DJBar: View {
     @ObservedObject var dj = DJMode.shared
 
@@ -126,26 +190,96 @@ struct DJBar: View {
             HStack(spacing: 12) {
                 Image(systemName: "opticaldisc.fill").font(.system(size: 22)).foregroundStyle(Theme.gradient)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Modo DJ · \(dj.listName) · \(dj.phaseText)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    if let now = dj.current {
-                        HStack(spacing: 6) {
-                            Text(dj.title(now)).font(.headline).lineLimit(1)
-                            Text(dj.details(now)).font(.caption.monospacedDigit()).foregroundStyle(Theme.blue)
-                        }
-                    }
-                    if let next = dj.next {
-                        Text("Después: \(dj.title(next))  \(dj.details(next))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    main
                 }
+                .animation(.easeInOut(duration: 0.35), value: dj.flash)
                 Spacer(minLength: 8)
-                IconButton(symbol: "forward.fill", label: "Siguiente canción") { dj.skip() }
+                IconButton(symbol: "forward.fill", label: "Mezclar ya con la siguiente") { dj.skip() }
                 IconButton(symbol: "xmark", label: "Salir del modo DJ") { dj.stop() }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .glass(16)
             .padding(.horizontal, 14)
         }
+    }
+
+    @ViewBuilder private var main: some View {
+        let mix = dj.mix
+        if let p = mix.progress, let incoming = dj.track(mix.nextIndex) {
+            // Mezclando: los dos títulos se funden mientras avanza la barra.
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.merge").foregroundStyle(Theme.blue)
+                Text("Mezclando con").foregroundStyle(.secondary)
+                ZStack(alignment: .leading) {
+                    Text(dj.title(dj.track(mix.fromIndex))).opacity(1 - p)
+                    Text(dj.title(incoming)).opacity(p)
+                }
+                .font(.headline).lineLimit(1)
+            }
+            ProgressView(value: p).progressViewStyle(.linear).tint(Theme.blue).frame(maxWidth: 260)
+        } else if let flash = dj.flash {
+            HStack(spacing: 6) {
+                Text("Ahora:").foregroundStyle(.secondary)
+                Text(dj.title(flash)).font(.headline).lineLimit(1)
+                Text(dj.details(flash)).font(.caption.monospacedDigit()).foregroundStyle(Theme.blue)
+            }
+            .transition(.opacity)
+        } else {
+            if let now = dj.current {
+                HStack(spacing: 6) {
+                    Text(dj.title(now)).font(.headline).lineLimit(1)
+                    Text(dj.details(now)).font(.caption.monospacedDigit()).foregroundStyle(Theme.blue)
+                }
+            }
+            if let next = dj.track(mix.nextIndex) {
+                HStack(spacing: 4) {
+                    Text("Siguiente: \(dj.title(next))").lineLimit(1)
+                    if let t = mix.secondsToMix {
+                        Text("· mezcla en \(clockText(t.rounded(.up)))").monospacedDigit().foregroundStyle(t <= 10 ? Theme.blue : .secondary)
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// La línea de tiempo del reproductor en modo DJ: avanza con la canción del DJ y lleva una marca
+/// donde empezará la próxima mezcla, para verla venir.
+struct DJTimeline: View {
+    @ObservedObject var dj = DJMode.shared
+
+    var body: some View {
+        let length = max(dj.current?.duration ?? 0, 0.1)
+        let now = min(dj.time ?? 0, length)
+        let mark = dj.mix.mixStartsAt.map { min(max($0 / length, 0), 1) }
+        HStack(spacing: 8) {
+            Text(clockText(now)).frame(width: 46, alignment: .trailing)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.primary.opacity(0.14))
+                    Capsule().fill(Theme.gradient).frame(width: g.size.width * now / length)
+                    if let mark {
+                        // Desde la marca hasta el final: el tramo de la mezcla.
+                        Capsule().fill(Theme.sky.opacity(0.35)).frame(width: max(4, g.size.width * (1 - mark)))
+                            .offset(x: g.size.width * mark)
+                        Capsule().fill(.white).frame(width: 3, height: 10).shadow(color: Theme.blue, radius: 3)
+                            .offset(x: g.size.width * mark - 1.5)
+                    }
+                }
+                .frame(height: 4)
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 14)
+            Text("-" + clockText(length - now)).frame(width: 46, alignment: .leading)
+        }
+        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        .help(dj.mix.mixStartsAt.map { "La mezcla con la siguiente empieza en el \(clockText($0))" } ?? "Modo DJ")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Posición en el modo DJ")
+        .accessibilityValue("\(clockText(now)) de \(clockText(length))")
     }
 }
 
@@ -178,5 +312,103 @@ struct DJButton: View {
         .disabled(!dj.active && library.music.isEmpty)
         .help(dj.active ? "Salir del modo DJ" : "Modo DJ: mezcla lo que suena (o toda tu música) en orden aleatorio, enlazando por ritmo y tono")
         .accessibilityLabel(dj.active ? "Salir del modo DJ" : "Modo DJ")
+    }
+}
+
+/// Los mandos del reproductor en modo DJ: pausa y «mezclar ya». Los de siempre volverían al reproductor normal.
+struct DJTransport: View {
+    let size: CGFloat
+    @ObservedObject var dj = DJMode.shared
+    @State private var hover = false
+    var body: some View {
+        HStack(spacing: size * 0.6) {
+            let label = dj.playing ? "Pausar el DJ" : "Seguir con el DJ"
+            Button { dj.togglePause() } label: {
+                Image(systemName: dj.playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: size * 1.05, weight: .bold)).foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: size * 2.4, height: size * 2.4)
+                    .background(Theme.gradient, in: Circle())
+                    .overlay { Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1) }
+                    .shadow(color: Theme.blue.opacity(hover ? 0.8 : 0.45), radius: hover ? 12 : 7, y: 2)
+                    .scaleEffect(hover ? 1.07 : 1)
+                    .animation(.snappy(duration: 0.18), value: hover)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain).onHover { hover = $0 }
+            .help(label).accessibilityLabel(label)
+            IconButton(symbol: "forward.fill", label: "Mezclar ya con la siguiente", size: size) { dj.skip() }
+        }
+    }
+}
+
+/// Donde cuelga la hoja «¿Qué te apetece?». Va siempre en la ventana, aunque el DJ no esté en marcha.
+struct DJSetupHost: View {
+    @ObservedObject var dj = DJMode.shared
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .sheet(item: $dj.asking) { r in DJSetupSheet(request: r) }
+    }
+}
+
+/// Antes de pinchar: el ambiente y los efectos. Viene marcado lo de la última vez; un clic y empieza.
+struct DJSetupSheet: View {
+    let request: DJMode.Request
+    @State private var style = DJMode.lastStyle
+    @Environment(\.dismiss) private var dismiss
+
+    private static let moods: [(DJStyle.Mood, String, String, String)] = [
+        (.calm, "Tranquilo", "leaf.fill", "Energía pareja y mezclas suaves"),
+        (.party, "Fiesta", "sparkles", "Arriba, con todos los efectos"),
+        (.rising, "Subiendo", "chart.line.uptrend.xyaxis", "Cada vez con más energía"),
+        (.mixed, "Variado", "shuffle", "Sube, llega arriba y baja"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Image(systemName: "opticaldisc.fill").font(.system(size: 30)).foregroundStyle(Theme.gradient)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("¿Qué te apetece?").font(.title2.bold())
+                    Text("Modo DJ con «\(request.name)»").foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 10) {
+                ForEach(Self.moods, id: \.0) { mood, name, symbol, text in
+                    let on = style.mood == mood
+                    Button { style = .preset(mood) } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.gradient))
+                            Text(name).font(.headline)
+                            Text(text).font(.caption).multilineTextAlignment(.center).foregroundStyle(on ? .white.opacity(0.85) : .secondary)
+                        }
+                        .padding(.horizontal, 6)
+                        .frame(width: 118, height: 104)
+                        .background(on ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(.primary.opacity(0.06)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(on ? .white : .primary)
+                        .contentShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Efectos").font(.headline)
+                Toggle("Mezclas largas, con el cambio de graves marcado", isOn: $style.longMixes)
+                Toggle("La que entra, tapada al principio y abriéndose", isOn: $style.filterIn)
+                Toggle("La que sale, con eco", isOn: $style.echoOut)
+                Toggle("Subida de tensión antes del cambio", isOn: $style.riser)
+                Toggle("Cortes al ritmo: entrar de golpe en lo fuerte", isOn: $style.beatCuts)
+            }
+            .toggleStyle(.checkbox)
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Empezar") { DJMode.shared.begin(request, style: style) }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 540)
     }
 }

@@ -4,15 +4,17 @@ import SwiftUI
 struct PlayerBar: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: Player
+    /// En modo DJ la barra enseña lo que suena en el DJ (solo cambia al cambiar de canción).
+    @ObservedObject private var dj = DJMode.shared.wave
 
     var body: some View {
         HStack(spacing: 16) {
             Button { model.nowPlayingOpen = true } label: {
                 HStack(spacing: 10) {
-                    Artwork(track: player.current, pixels: 120, radius: 9).frame(width: 52, height: 52).shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                    Artwork(track: dj.url != nil ? DJMode.shared.currentTrack : player.current, pixels: 120, radius: 9).frame(width: 52, height: 52).shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.current?.title ?? "Nada sonando").fontWeight(.semibold).lineLimit(1)
-                        Text(player.current?.artist ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(dj.url != nil ? DJMode.shared.title(DJMode.shared.current) : player.current?.title ?? "Nada sonando").fontWeight(.semibold).lineLimit(1)
+                        Text(dj.url != nil ? "Modo DJ · " + (DJMode.shared.currentTrack?.artist ?? "") : player.current?.artist ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .contentShape(Rectangle())
@@ -24,11 +26,11 @@ struct PlayerBar: View {
             .disabled(player.current == nil)
 
             VStack(spacing: 2) {
-                Transport(size: 15)
-                Scrubber(clock: player.clock)
+                if dj.url != nil { DJTransport(size: 15) } else { Transport(size: 15) }
+                if dj.url != nil { DJTimeline() } else { Scrubber(clock: player.clock) }
             }
             .frame(maxWidth: .infinity)
-            .disabled(player.current == nil)
+            .disabled(player.current == nil && dj.url == nil)
 
             // Estos dos, siempre: si se apagan con la barra, el panel del ecualizador se queda apagado aunque luego suene algo.
             DJButton()

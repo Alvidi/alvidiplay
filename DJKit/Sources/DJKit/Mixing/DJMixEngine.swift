@@ -15,6 +15,21 @@ public struct DJTrackChange: Sendable, Equatable {
     public let reason: Reason
 }
 
+/// Lo que la interfaz necesita para enseñar la mezcla: qué viene, cuánto falta y cómo va.
+public struct DJMixStatus: Sendable, Equatable {
+    /// Canción que entra en la próxima mezcla (o en la que está en marcha).
+    public var nextIndex: Int?
+    /// Segundos de reloj (ya contando la velocidad del plato) hasta que empiece la mezcla. nil si ya mezcla o no se sabe.
+    public var secondsToMix: TimeInterval?
+    /// Segundo de la canción que suena en el que empieza la mezcla (para marcarlo en la línea de tiempo).
+    public var mixStartsAt: TimeInterval?
+    /// 0…1 mientras mezcla; nil si no.
+    public var progress: Double?
+    /// Canción que sale durante la mezcla.
+    public var fromIndex: Int?
+    public init() {}
+}
+
 /// Motor de mezcla: reproduce un `DJSet` como una sesión continua con dos platos.
 @MainActor
 public final class DJMixEngine: ObservableObject {
@@ -28,6 +43,8 @@ public final class DJMixEngine: ObservableObject {
     @Published public private(set) var volume: Float = 1
     @Published public private(set) var failedIndices: Set<Int> = []
     @Published public private(set) var lastError: String?
+    /// Cómo va la próxima mezcla. Cambia como mucho unas 10 veces por segundo.
+    @Published public private(set) var mix = DJMixStatus()
 
     /// Emite cada vez que cambia la canción principal.
     public let trackChanged = PassthroughSubject<DJTrackChange, Never>()
@@ -37,6 +54,8 @@ public final class DJMixEngine: ObservableObject {
     public var onSetFinished: (() -> Void)?
 
     public private(set) var djSet: DJSet?
+    /// Efectos de las mezclas. Se aplica desde la próxima mezcla.
+    public var style = DJStyle()
 
     // MARK: Ajustes
     let armLead: TimeInterval = 1.5            // cuánto antes de outStart se programa el entrante
@@ -514,6 +533,34 @@ public final class DJMixEngine: ObservableObject {
         prepareNext()
     }
 
+    /// Resume para la interfaz el estado de la mezcla, redondeado a décimas para no publicar de más.
+    private func publishMix(_ r: AutomationReport?) {
+        var m = DJMixStatus()
+        func tenth(_ x: Double) -> Double { (x * 10).rounded() / 10 }
+        if let plan = activePlan, !plan.mixDone {
+            m.nextIndex = plan.inIndex
+            m.fromIndex = decks[plan.outDeck].trackIndex
+            if !plan.swapped { m.mixStartsAt = tenth(plan.source.transition.outStart) }
+            let now = mach_absolute_time()
+            if now < plan.startHost {
+                // Armada pero aún no suena el entrante: sigue la cuenta atrás.
+                m.secondsToMix = tenth(AVAudioTime.seconds(forHostTime: plan.startHost - now))
+            } else {
+                let p = (r?.planID == plan.id ? r?.mixProgress : nil) ?? mix.progress ?? 0
+                m.progress = (min(max(p, 0), 1) * 50).rounded() / 50
+            }
+        } else if let p = pending, state == .playing {
+            let main = decks[mainDeckID]
+            m.nextIndex = p.index
+            m.mixStartsAt = tenth(p.transition.outStart)
+            if let pos = main.position() {
+                let wall = MixMath.wallSeconds(from: pos, to: p.transition.outStart, rate: Double(main.timePitch.rate))
+                m.secondsToMix = tenth(max(0, wall))
+            }
+        }
+        if m != mix { mix = m }
+    }
+
     private func finishSet() {
         stopInternal()
         resumePosition = nil
@@ -532,6 +579,7 @@ public final class DJMixEngine: ObservableObject {
         state = .stopped
         isPlaying = false
         isTransitioning = false
+        mix = DJMixStatus()
     }
 
     // MARK: Eventos
@@ -540,6 +588,7 @@ public final class DJMixEngine: ObservableObject {
     private func handleReport(_ r: AutomationReport) {
         guard state == .playing else { return }
         if let pos = decks[mainDeckID].position() { currentTime = max(0, pos) }
+        defer { publishMix(r) }
 
         if var plan = activePlan {
             if r.planID == plan.id {

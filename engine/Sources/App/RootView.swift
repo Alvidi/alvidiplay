@@ -79,7 +79,7 @@ struct RootView: View {
                             .padding(.horizontal, 24).padding(.vertical, 16).background(Theme.blue, in: Capsule()).shadow(radius: 14).allowsHitTesting(false)
                     }
                 }
-                DJBar()
+                DJBar().background(DJSetupHost())
                 if !wide { PlayerBar() }
             }
             .padding(.vertical, wide ? 0 : 12)
