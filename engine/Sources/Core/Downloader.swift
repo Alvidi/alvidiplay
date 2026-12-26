@@ -67,8 +67,10 @@ final class Downloader: ObservableObject {
     /// Si YouTube frena las descargas, la cola espera hasta esta hora y sigue sola.
     @Published private(set) var pausedUntil: Date?
 
-    /// Segundos entre una descarga y la siguiente, y el descanso si ya van muchas seguidas.
-    var rest = 5.0, longRest = 20.0
+    /// Segundos entre una descarga y la siguiente: más cuando ya van varias seguidas, y más aún si son muchas.
+    var rest = 5.0, midRest = 20.0, longRest = 60.0
+    /// Pausa después de `streak` descargas seguidas.
+    func pause(after streak: Int) -> Double { streak >= 10 ? longRest : streak >= 3 ? midRest : rest }
     /// Cuánto esperar cada vez que YouTube frena; tras la última, la descarga se da por fallida.
     var cooldowns: [Double] = [15 * 60, 30 * 60, 60 * 60]
     private var strikes = 0
@@ -145,6 +147,13 @@ final class Downloader: ObservableObject {
         saveHistory()
     }
 
+    /// YouTube ha frenado otra consulta de la app (buscar lo de Apple Music): las descargas también esperan.
+    func brake() {
+        let until = max(pausedUntil ?? .distantPast, Date().addingTimeInterval(cooldowns[min(strikes, cooldowns.count - 1)]))
+        pausedUntil = until
+        wake(at: until)
+    }
+
     /// «Probar ya», sin esperar a que pase el tiempo.
     func resumeNow() { pausedUntil = nil; lastEnd = .distantPast; pump() }
 
@@ -197,11 +206,13 @@ final class Downloader: ObservableObject {
     // MARK: Por dentro
 
     private func pump() {
+        // Sin nada en cola también se quita el aviso cuando pasa la hora.
+        if let until = pausedUntil, until <= Date() { pausedUntil = nil }
         guard !working, tool.status == .ready, library.ready,
               let job = jobs.last(where: { $0.state == .waiting }) else { return }
         // Ritmo tranquilo: una pausa entre descargas, más larga si van muchas seguidas.
         if Date().timeIntervalSince(lastEnd) > 600 { streak = 0 }
-        let pause = lastEnd.addingTimeInterval(streak >= 10 ? longRest : rest)
+        let pause = lastEnd.addingTimeInterval(self.pause(after: streak))
         let next = max(pause, pausedUntil ?? .distantPast)
         if next > Date() { wake(at: next); return }
         alarm?.cancel()
@@ -337,6 +348,8 @@ final class Downloader: ObservableObject {
             return
         }
         update(id) { $0.state = .failed(problem) }
+        // Las demás de la cola no van detrás de golpe: esperan otra vez.
+        if problem == .blocked, jobs.contains(where: { $0.state == .waiting }) { pausedUntil = Date().addingTimeInterval(cooldowns.last ?? 0) }
         if problem == .youtubeChanged {
             youtubeChanged = true
             await tool.checkForUpdate(force: true)

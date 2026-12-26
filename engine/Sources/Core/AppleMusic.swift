@@ -3,12 +3,12 @@ import Foundation
 /// Lo que se exporta desde la app Música («Archivo › Biblioteca › Exportar biblioteca…» o una sola lista).
 /// Solo se lee ese archivo: la app Música no se toca y no hace falta ningún permiso.
 enum AppleMusic {
-    struct Song: Hashable, Sendable { var name: String, artist: String, album = "", seconds: Double? }
+    struct Song: Hashable, Sendable, Codable { var name: String, artist: String, album = "", seconds: Double? }
     struct Export { var songs: [Song] = [], playlists: [(name: String, songs: [Song])] = [] }
 
     /// Lo que sale al buscar en YouTube Music.
-    struct Candidate: Sendable, Equatable { var id: String, title: String, artist: String, album = "", seconds: Double? }
-    enum Verdict: Equatable {
+    struct Candidate: Sendable, Equatable, Codable { var id: String, title: String, artist: String, album = "", seconds: Double? }
+    enum Verdict: Equatable, Codable {
         case sure(Candidate), doubtful([Candidate]), missing
         var isSure: Bool { if case .sure = self { true } else { false } }
     }
@@ -129,10 +129,13 @@ enum AppleMusic {
         }
     }
 
-    /// Busca en YouTube Music sin cuenta, con el descargador. Unos diez segundos por canción.
+    /// Lo que se guarda en la carpeta de la biblioteca, para no volver a preguntar a YouTube al abrir la app otra vez.
+    struct Found: Codable { var song: Song, verdict: Verdict }
+
+    /// Busca en YouTube Music sin cuenta, con el descargador, que espera un segundo entre consulta y consulta.
     /// Si falla (sin red, respuesta rara) lanza error: [] es solo «YouTube no tiene nada».
     static func search(_ s: Song, tool: URL, run: (URL, [String]) async throws -> Data) async throws -> [Candidate] {
-        let data = try await run(tool, ["-J", "--playlist-items", "1-3", "--skip-download", "--no-warnings", searchPage(s).absoluteString])
+        let data = try await run(tool, ["-J", "--playlist-items", "1-3", "--skip-download", "--no-warnings", "--sleep-requests", "1", searchPage(s).absoluteString])
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw MediaFinisher.Failure("YouTube Music no ha contestado bien.") }
         return (root["entries"] as? [[String: Any]] ?? []).compactMap { e in
             guard let id = e["id"] as? String, id.count == 11 else { return nil }

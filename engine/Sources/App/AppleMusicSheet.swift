@@ -51,7 +51,8 @@ final class AppleMusicImport: ObservableObject {
         catch { problem = error.localizedDescription }
     }
 
-    func search(library: Library, tool: URL) async {
+    func search(library: Library, downloader: Downloader, tool: URL) async {
+        loadFound(library)
         var seen = Set<AppleMusic.Song>()
         let music = library.music, videos = Set(library.tracks.compactMap(\.youtube))
         // Al buscar otra vez, las ya mandadas a Descargar siguen marcadas (y con el mismo id, por si se está mirando en YouTube).
@@ -69,42 +70,80 @@ final class AppleMusicImport: ObservableObject {
         defer { searching = false }
         let todo = rows.indices.filter { !rows[$0].have && rows[$0].verdict == nil }
         var failed = 0
-        // De dos en dos: más rápido y sin agobiar a YouTube.
-        for start in stride(from: 0, to: todo.count, by: 2) {
+        // De una en una y con una pausa entre canciones, para no forzar a YouTube.
+        for (n, i) in todo.enumerated() {
+            if n > 0 { await pause() }
             if stop { break }
-            let batch = todo[start..<min(start + 2, todo.count)].map { ($0, rows[$0].song) }
-            let results = await withTaskGroup(of: (Int, AppleMusic.Song, [AppleMusic.Candidate]?).self) { group in
-                for (i, song) in batch { group.addTask { (i, song, await Self.find(song, tool: tool)) } }
-                var all: [(Int, AppleMusic.Song, [AppleMusic.Candidate]?)] = []
-                for await r in group { all.append(r) }
-                return all
-            }
-            for (i, song, list) in results where i < rows.count && rows[i].song == song {
-                // Si la búsqueda falla (sin red), no se apunta: se queda sin buscar y «Buscar otra vez» la reintenta.
-                guard let list else {
-                    rows[i].failed = true; failed += 1
-                    problem = "Sin conexión con YouTube Music: \(failed == 1 ? "una no se ha" : "\(failed) no se han") podido buscar. Pulsa «Buscar otra vez»."
-                    continue
-                }
+            // Si YouTube ha frenado (aquí o en una descarga), no se le pregunta más.
+            if let until = downloader.pausedUntil, until > Date() { braked(todo[n...], until); break }
+            let song = rows[i].song
+            let answer = await Self.find(song, tool: tool)
+            guard i < rows.count, rows[i].song == song else { break }
+            switch answer {
+            case .found(let list):
                 let v = AppleMusic.judge(song, list)
                 found[song] = v
+                saveFound(library)
                 apply(v, to: &rows[i], videos: videos)
+            case .blocked:
+                downloader.brake()
+                braked(todo[n...], downloader.pausedUntil ?? Date())
+                return
+            case .failed:
+                // Si la búsqueda falla (sin red), no se apunta: se queda sin buscar y «Buscar otra vez» la reintenta.
+                rows[i].failed = true; failed += 1
+                problem = "Sin conexión con YouTube Music: \(failed == 1 ? "una no se ha" : "\(failed) no se han") podido buscar. Pulsa «Buscar otra vez»."
             }
         }
     }
-    /// Una canción en YouTube Music; nil si no se ha podido buscar (sin red, el descargador falla). Un reintento tras una pausa.
-    nonisolated private static func find(_ song: AppleMusic.Song, tool: URL) async -> [AppleMusic.Candidate]? {
+    /// Segundos entre una canción y la siguiente.
+    var rest = 8.0
+    /// En tramos cortos, para que «Parar» no tarde.
+    private func pause() async {
+        let end = Date().addingTimeInterval(rest)
+        while !stop, Date() < end { try? await Task.sleep(nanoseconds: UInt64(min(0.25, max(0.01, end.timeIntervalSinceNow)) * 1_000_000_000)) }
+    }
+    private func braked(_ left: ArraySlice<Int>, _ until: Date) {
+        for i in left where i < rows.count { rows[i].failed = true }
+        problem = "YouTube pide bajar el ritmo, así que he parado la búsqueda. Lo encontrado está guardado. Pulsa «Buscar otra vez» a partir de las \(until.formatted(date: .omitted, time: .shortened))."
+    }
+
+    private enum Answer: Sendable { case found([AppleMusic.Candidate]), blocked, failed }
+    /// Una canción en YouTube Music. Si falla la red, un reintento tras una pausa; si YouTube frena, ninguno.
+    nonisolated private static func find(_ song: AppleMusic.Song, tool: URL) async -> Answer {
         for attempt in 0..<2 {
             if attempt > 0 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
-            let found = try? await AppleMusic.search(song, tool: tool) { p, a in
-                let r = try await CommandRunner().run(p, a)
-                guard r.status == 0 else { throw MediaFinisher.Failure(r.errors) }
-                return Data(r.output.utf8)
-            }
-            if let found { return found }
+            do {
+                return .found(try await AppleMusic.search(song, tool: tool) { p, a in
+                    let r = try await CommandRunner().run(p, a)
+                    guard r.status == 0 else {
+                        if DownloadProblem.from(r.errors) == .blocked { throw Blocked() }
+                        throw MediaFinisher.Failure(r.errors)
+                    }
+                    return Data(r.output.utf8)
+                })
+            } catch is Blocked { return .blocked } catch {}
         }
-        return nil
+        return .failed
     }
+    private struct Blocked: Error {}
+
+    // MARK: Lo ya encontrado, guardado con la biblioteca
+
+    private var foundIn: URL?
+    private func loadFound(_ library: Library) {
+        guard let file = library.dataFile("apple-music.json"), file != foundIn else { return }
+        foundIn = file
+        guard let data = try? Data(contentsOf: file), let old = try? JSONDecoder().decode([AppleMusic.Found].self, from: data) else { return }
+        for f in old where found[f.song] == nil { found[f.song] = f.verdict }
+    }
+    /// Las «No encontrada» no se guardan: otro día pueden estar.
+    private func saveFound(_ library: Library) {
+        guard let file = library.dataFile("apple-music.json") else { return }
+        let all = found.filter { $0.value != .missing }.map { AppleMusic.Found(song: $0.key, verdict: $0.value) }
+        try? Library.write(all.sorted { ($0.song.artist, $0.song.name) < ($1.song.artist, $1.song.name) }, to: file)
+    }
+
     func cancel() { stop = true }
     /// ¿Se puede bajar? En una dudosa, solo si ha elegido una («Ninguna»: nada que bajar).
     func canSend(_ row: Row) -> Bool {
@@ -159,12 +198,12 @@ struct AppleMusicSheet: View {
                     .disabled(work.searching).frame(maxWidth: 360)
                     Spacer()
                     if work.searching { Button("Parar") { work.cancel() } } else {
-                        Button(work.rows.isEmpty ? "Buscar en YouTube Music" : "Buscar otra vez") { Task { await work.search(library: library, tool: tool.binary) } }
+                        Button(work.rows.isEmpty ? "Buscar en YouTube Music" : "Buscar otra vez") { Task { await work.search(library: library, downloader: downloader, tool: tool.binary) } }
                             .buttonStyle(.borderedProminent).disabled(tool.status != .ready || work.songs.isEmpty)
                     }
                 }
                 if work.rows.isEmpty {
-                    Text("Busca en YouTube Music la canción oficial, no vídeos: solo marca las que tienen el mismo artista, nombre y duración. Tributos, versiones y directos nunca se marcan solos. Sin usar tu cuenta: unos 5 segundos por canción, así que \(work.songs.count) tardan unos \(max(1, work.songs.count * 5 / 60)) minutos. Puedes parar cuando quieras.")
+                    Text("Busca en YouTube Music la canción oficial, no vídeos: solo marca las que tienen el mismo artista, nombre y duración. Tributos, versiones y directos nunca se marcan solos. Sin usar tu cuenta: va despacio, cerca de medio minuto por canción, para que YouTube no frene: \(work.songs.count) pueden tardar unos \(max(1, work.songs.count / 2)) minutos. Puedes parar cuando quieras y seguir otro día: lo encontrado se guarda.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     if work.searching { ProgressView(value: Double(work.done), total: Double(max(work.rows.count, 1))) { Text("Buscando \(work.done) de \(work.rows.count)…").font(.callout) } }
@@ -252,7 +291,7 @@ struct AppleMusicSheet: View {
         @ViewBuilder private var status: some View {
             if row.have { Text("Ya la tienes").font(.callout).foregroundStyle(.secondary) } else {
                 switch row.verdict {
-                case nil: if row.failed { Text("Sin buscar").font(.callout).foregroundStyle(.orange).help("No se ha podido buscar: sin conexión con YouTube Music") } else { ProgressView().controlSize(.small) }
+                case nil: if row.failed { Text("Sin buscar").font(.callout).foregroundStyle(.orange).help("Todavía no se ha podido buscar en YouTube Music") } else { ProgressView().controlSize(.small) }
                 case .missing: Text("No encontrada").font(.callout).foregroundStyle(.secondary)
                 case .sure(let c): Text(Self.text(c)).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 460, alignment: .trailing)
                         .help("Canción oficial en YouTube Music: mismo artista, mismo nombre y misma duración")

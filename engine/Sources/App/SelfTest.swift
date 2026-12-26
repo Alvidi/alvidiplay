@@ -48,6 +48,7 @@ enum SelfTest {
             await repeatedSaved(box, samples)
             await habits(box, samples)
             try appleMusic()
+            try await appleMusicCalm(box)
             try await loudness(box)
             try await links(box, samples)
             try await folders(box, samples)
@@ -117,7 +118,8 @@ enum SelfTest {
         let library = Library(fixedRoot: root)
         check(Library.isFolder(root.appendingPathComponent("Música")) && Library.isFolder(root.appendingPathComponent("Vídeo")), "crea Música y Vídeo")
         let down = Downloader(library: library, tool: DownloadTool(binary: fake))
-        down.rest = 0.2
+        check([0, 2, 3, 9, 10].map(down.pause(after:)) == [5, 5, 20, 20, 60], "con muchas en cola descansa más entre una y otra")
+        down.rest = 0.2; down.midRest = 0.2; down.longRest = 0.2
         for mode in DownloadMode.allCases { down.add("youtu.be/aaaaaaaaaaa", mode: mode) }
         check(await wait { down.jobs.allSatisfy { !$0.active } }, "terminan las tres descargas")
         for j in down.jobs where j.state != .done { check(false, "\(j.mode.label): \(j.state) \(j.log)") }
@@ -151,6 +153,15 @@ enum SelfTest {
         check(await wait { if case .failed(.blocked) = down.jobs.first?.state { return true } else { return false } }, "reintenta sola y, si sigue frenado, lo dice: \(down.jobs.first.map { "\($0.state) \($0.log)" } ?? "") pausa \(String(describing: down.pausedUntil))")
         let again = Downloader(library: library, tool: DownloadTool(binary: fake))
         check(await wait { again.jobs.count == down.jobs.count && again.jobs.first?.video == "freno000000" }, "el historial sigue ahí al volver a abrir")
+
+        // Si una se da por fallida por el freno, las demás no van detrás de golpe.
+        down.cooldowns = [30]
+        down.add("youtu.be/freno000000 youtu.be/roto0000000", mode: .audio)
+        check(await wait { down.jobs.dropFirst().first?.state == .failed(.blocked) }, "la frenada se da por fallida")
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        check(down.jobs.first?.state == .waiting && down.pausedUntil != nil, "y la siguiente de la cola espera")
+        down.resumeNow()
+        check(await wait { down.jobs.first?.state == .failed(.youtubeChanged) }, "«Probar ya» sigue con ella")
 
         // Meter y quitar archivos a mano, como desde el Finder.
         let hand = root.appendingPathComponent("Música/a mano.m4a")
@@ -622,6 +633,37 @@ enum SelfTest {
     }
 
     /// Leer una exportación de la app Música y saber qué encontrado es la misma canción.
+    /// La búsqueda de Apple Music con un descargador de mentira que apunta cada consulta.
+    private static func appleMusicCalm(_ box: URL) async throws {
+        let fm = FileManager.default, fake = box.appendingPathComponent("yt-dlp-busca"), log = box.appendingPathComponent("consultas.txt")
+        try """
+        #!/bin/sh
+        for U in "$@"; do :; done
+        echo "$U" >> "\(log.path)"
+        case "$U" in *Freno*) echo "ERROR: Sign in to confirm you're not a bot" >&2; exit 1;; esac
+        echo '{"entries":[{"id":"aaaaaaaaaaa","title":"Uno","artist":"Alguien","duration":100}]}'
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        func asked() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        let library = Library(fixedRoot: box.appendingPathComponent("Calma")), down = Downloader(library: library, tool: DownloadTool(binary: fake))
+        check(await wait { library.ready }, "Música: biblioteca lista para buscar")
+        down.cooldowns = [2]
+        let songs = ["Uno", "Dos", "Freno", "Tres", "Cuatro"].map { AppleMusic.Song(name: $0, artist: "Alguien", seconds: 100) }
+        let work = AppleMusicImport()
+        work.rest = 0.5; work.export = AppleMusic.Export(songs: songs)
+        let start = Date()
+        await work.search(library: library, downloader: down, tool: fake)
+        check(asked() == 3 && Date().timeIntervalSince(start) >= 1, "Música: de una en una, con pausa, y si YouTube frena para sin insistir (\(asked()) consultas)")
+        check(work.rows.map(\.failed) == [false, false, true, true, true] && work.problem?.contains("bajar el ritmo") == true && down.pausedUntil != nil, "Música: dice que YouTube frena y las descargas también esperan")
+        await work.search(library: library, downloader: down, tool: fake)
+        check(asked() == 3, "Música: mientras dura el freno no pregunta nada")
+        check(await wait { down.pausedUntil == nil }, "Música: el aviso se quita solo, aunque no haya nada en cola")
+        let later = AppleMusicImport()
+        later.rest = 0; later.export = AppleMusic.Export(songs: Array(songs.prefix(2)))
+        await later.search(library: library, downloader: down, tool: fake)
+        check(asked() == 3 && later.rows.allSatisfy { $0.verdict != nil }, "Música: al abrir la app otra vez recuerda lo encontrado")
+    }
+
     private static func appleMusic() throws {
         func t(_ id: Int, _ name: String, _ artist: String, _ ms: Int, _ extra: [String: Any] = [:]) -> (String, [String: Any]) {
             ("\(id)", ["Track ID": id, "Name": name, "Artist": artist, "Album": "Disco", "Total Time": ms].merging(extra) { $1 })
